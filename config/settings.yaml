@@ -1,0 +1,46 @@
+# IMRL settings. Paths are relative to the repository root.
+timezone: Asia/Kolkata
+processing_version: "0.1.0"
+
+paths:
+  database: storage/imrl.duckdb
+  raw: storage/raw
+  processed: storage/processed
+  parquet: storage/parquet
+  reports: storage/reports
+  logs: storage/logs
+  locks: storage/locks
+
+duckdb:
+  memory_limit: 2GB       # keeps headroom on a 16 GB machine
+  threads: 4
+
+validation:
+  # Daily moves beyond this absolute log return are FLAGGED for review, never removed.
+  outlier_abs_log_return: 0.15
+  # An instrument is 'stale' when its latest observation is more than this many
+  # business days (weekdays minus config/market_holidays.yaml) behind today.
+  stale_after_business_days: 2
+
+# Slim F&O (user decision 2026-11-08). Raw files are archived complete; this filters what is LOADED.
+fo_slim:
+  futures: all                         # every index and stock future
+  option_underlyings: [NIFTY, BANKNIFTY]
+  nearest_expiries: 3                  # per underlying, ranked on each trading day
+  strike_band: 0.10                    # keep strikes within ±10% of the underlying price
+
+jobs:
+  # A lock older than this is treated as abandoned even if its PID looks alive (PID reuse).
+  lock_max_age_hours: 6
+
+http:  # used by the fetcher (Phase 2)
+  min_seconds_between_requests: 3
+  timeout_seconds: 30
+  max_attempts: 2           # no aggressive retries (only network errors / HTTP 5xx are retried)
+  retry_wait_seconds: 15
+  # Circuit breaker: stop a run after this many consecutive dates without a file (blocked,
+  # erroring, or data not published). Holidays come singly or in short runs; 5 in a row means
+  # something is wrong, so stop asking.
+  max_consecutive_misses: 5
+  # NSE's archive host rejects non-browser clients; this is the header used in the 2026-11-08 probes.
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"

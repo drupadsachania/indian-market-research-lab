@@ -1,0 +1,6 @@
+afb350fb  Nifty 50             up         ref  25,030.35 range [-0.63%, +0.88%]  p=0.77
+f70a997e  Nifty Bank           up         ref  59,086.00 range [-1.25%, +1.28%]  p=0.69
+f49d2574  NIFTY Midcap 100     up         ref  60,606.65 range [+0.11%, +1.09%]  p=0.91
+c9a44431  NIFTY Smallcap 100   up         ref  18,975.05 range [+0.52%, +1.56%]  p=0.91
+215276ee  NIFTY Smallcap 100   outperform ref  18,975.05  p=0.91
+20a9c51f  India VIX            none       ref      17.47

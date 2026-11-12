@@ -1,0 +1,208 @@
+# Development log
+
+## 2026-11-12: catch-up, Muhurat scored, Phase 3 started
+
+* The previous session's Muhurat fetch job never ran (the session ended first). Today: fetched 8
+  (Muhurat), 9 and 11 Nov for indices, equities and F&O. 10 Nov was a holiday (404 on all sources);
+  12 Nov not yet published at 17:00 IST, picked up by the next run. Loaded with 0 rejections.
+* **Muhurat forecasts scored:** 3/5 directions, mean Brier 0.219, 4/4 ranges held (research_log.md).
+* **Phase 3 started** (user decision; open Phase 2 items: AMFI NAVs, delivery, factors, US yields,
+  corporate-action table, holiday calendar). `imrl analytics` builds returns_daily (3.23 M returns),
+  stats_stylized, snapshot_indices and breadth_daily, then writes the baseline report. 5.6 s end to end.
+  13,964 corporate-action candidates come for free from published-vs-stored previous close.
+* Fixed after reviewing the first report: the overnight-rate index was excluded and VIX removed from
+  the stylized counts; the snapshot uses the latest unbroken run (stray early NSE bars were
+  distorting history starts). New dependency: scipy (chi-square p-values). **67 tests pass.**
+
+## 2026-11-08 (14:00–14:45 IST): F&O loaded, 11-year index history, special sessions
+
+* **F&O (slim) loaded:** 1,040,406 contract-days, 583 days (Jul 2024 → Nov 2026), 0 files rejected.
+  81 option rows with a zero settlement were quarantined. That rule is too strict for options (a zero
+  settlement on a near-worthless option is plausible) and needs relaxing in the next F&O loader version.
+* **Index history from Nov 2015:** 1,471 more files (88 holiday 404s, 0 failures), 40,863 rows. The
+  main indices now have 11 years (2,716 bars, 0 gaps). Four later-launched indices appear once in
+  NSE's 7 Jul 2016 file (122 rows instead of ~100) and then not until launch; the coverage table
+  reports that as gaps.
+* **Special sessions:** `market_holidays.yaml` now lists evidence-backed special sessions (weekend
+  Muhurat 2016/2019/2020/2023 and 2026 per NSE circular). The weekend check skips only those, which
+  cleared 121 false positives. Remaining flags (8,760) are return outliers: unadjusted equity
+  corporate actions plus genuine market events (Mar 2020, 4 Jun 2024, VIX spikes).
+* Dashboard cards fixed (all instruments vs explorer; F&O count). 61 tests pass.
+
+## 2026-11-08 (afternoon): equities, ETFs, bonds loaded; Muhurat pre-registration; forecasts store
+
+**Done**
+* Equity bhavcopy backfill: 1,234 files (UDiFF 579 + legacy 657, incl. the shared 5 Jul 2024), 70 holiday 404s, 0 failures, 160 MB.
+* Loader `imrl.loaders.nse_cm` (both formats), schema v5 `cm_bar_extras`. Identity is
+  `NSE:<series>:<ISIN>`. Classes: equity (EQ/BE/BZ, SME SM/ST/SZ), ETF (INF), SGB, G-sec, T-bill,
+  SDL, REIT/InvIT. Corporate debt and partly-paid are skipped and counted. Bad rows are quarantined
+  (not the whole day); file-level errors reject the file.
+* **Loaded 3,222,884 bars in 6 min 44 s, 0 quarantined, 0 rejected.** Instruments: 6,055 equity
+  listings (including delisted ones, so no survivorship bias), 462 ETFs, 67 SGBs, 149 G-secs,
+  665 T-bills, 803 SDLs, 26 REITs/InvITs.
+* **Cross-format check, 5 Jul 2024:** all 2,625 securities present in both formats are identical
+  (OHLC, volume, turnover).
+* 8,582 equity return flags are expected: unadjusted splits and bonuses, plus genuine small-cap
+  moves. They clear once corporate actions are handled (backlog #3).
+* Database size: 851 MB after load, of which 35% was free blocks. New `imrl compact` (copy, verify
+  every table's row count, swap, keep .bak) brought it to **536 MB**. My earlier estimate counted
+  price_bars only and missed the companion extras rows (6.5 M rows in total).
+* Index files for the Muhurat study (2015–2021) got loaded as isolated days and caused 162 artefact
+  flags. Fix (not deletion): index backfill from Nov 2015, queued.
+* Fetcher: `--allow-weekend` for special sessions (Muhurat on Sat/Sun had been missed), and
+  single-write manifest appends. F&O slim backfill running.
+* Forecast store (schema v4, append-only, hash and read-only JSON, refuses after lock). Muhurat
+  2026 forecasts pre-registered (docs/research_log.md). 57 tests pass.
+
+## 2026-11-08: Phase 2 completion plan, generic fetcher, dashboard
+
+**Decision (user):** finish all of Phase 2 before Phase 3. Backlog with verified feasibility is in
+docs/phase2_backlog.md.
+
+**Done**
+* Probed the remaining sources once each. Bhavcopy format switch confirmed: legacy through 5 Jul 2024,
+  UDiFF from 5 Jul 2024 (both exist that day). F&O, delivery (MTO), AMFI NAV history, IIMA
+  factors and US Treasury are automatable. FRED is unreachable (connection resets), not retried.
+* Fetcher: `imrl-fetch daily --source <id>` replaces the index-only command. URL tokens
+  {DD},{MON},{YYYY},{YYYYMMDD},{DDMMYYYY}. Each source's `valid_from`/`valid_to` window means no
+  request is made for dates where its format doesn't exist. 9 Rust tests pass.
+* Equity bhavcopy 5-year backfill started (background, ~62 min).
+* `imrl dashboard`: a static offline HTML file (plotly.js embedded, no server or CDN) with
+  market explorer (groups, rebased/level, 1M–All, zoom rebases), latest snapshot (session-to-session
+  changes only), coverage heatmap, coverage, fetch outcomes, quality flags and the source registry.
+  Checked visually in a browser with no console errors. New dependency: plotly (spec-approved).
+  45 Python tests pass.
+
+## 2026-11-08 (late): five-year NSE index history
+
+**Done**
+* Fetcher: circuit breaker (stop after 5 consecutive dates without a file) and newest-first
+  ordering for backfills. 8 Rust tests pass.
+* **Backfill, 8 Nov 2021 to 6 Nov 2026:** 1,305 weekday requests at ≥ 3 s spacing (about 65 min).
+  1,229 files archived (18 MB), 70 weekdays with no file (404, consistent with NSE holidays at
+  about 14 a year), 0 failures, breaker never tripped.
+* **Loaded:** 1,235 sessions, **41,327 bars**, 0 errors. 33 of 34 instruments have the complete
+  5-year history (1,235 bars, 0 gaps). Nifty IPO: one stray bar on 12 Apr 2023, then continuous
+  from 18 Jul 2024. NSE's file only lists it from then, so its usable history is about 2.3 years.
+* **Source anomaly found by the gate:** NSE's files for 6, 10 and 11 Apr 2023 write the date
+  month-first (`04-06-2023`). Loader v2 accepts that only when the month-first reading equals
+  the requested date, and logs a `source_date_format` warning. The v2 reload inserted the 99
+  recovered rows and verified 41,228 existing rows identical.
+* **Bug in my validation, fixed:** the return-outlier test compared each bar with the previous
+  *stored* bar, so Nifty IPO's 15-month gap looked like a +57% "daily" move. It now only compares
+  consecutive sessions, and `imrl validate` re-syncs `quality_status` (metadata only). Remaining
+  flags: 28 India VIX days, plus PSU Bank and PSE on 4 Jun 2024.
+* `imrl coverage` command. **44 Python tests pass.**
+
+**Open methodology points**
+* The 15% outlier threshold suits price indices, not India VIX (28 flags in 5 years). Proposal: a
+  per-asset-class threshold for volatility indices, not yet applied.
+* 70 weekday 404s are *evidence* of holidays. The official holiday calendar is still unpopulated.
+
+## 2026-11-08 (night): first loader. Real data in price_bars
+
+**Decision**: CSV parsing lives in Python/DuckDB (user-approved); Rust fetches and archives only.
+
+**Done**
+* Schema v3: `file_loads` ledger, one row per (raw file, loader version).
+* `imrl.loaders.nse_index_close` and the `imrl load` command. The flow per file: check source
+  columns, parse with DuckDB, check the file's date against the requested date, map names through
+  the instrument master, validate (including the day-over-day return against the previous stored
+  bar), refuse conflicting revisions, then insert in one transaction. **Any error rejects the
+  whole file.** Warnings load the rows with `quality_status='flagged'`. Turnover is converted from
+  Rs crore to rupees, and NSE's '-' becomes NULL (never 0).
+* Six loader tests, one per failure mode. **38 Python tests pass.**
+* **Real load:** 5 files (2–6 Nov 2026), 170 rows, 0 issues, all validated. Nifty 50, India VIX and
+  the 10y G-Sec index cross-checked against the raw CSVs, and all match. Re-run: nothing pending.
+  Load time 0.8 s.
+* Correction: NSE's file has **167** index rows, not 168 (the earlier count included the header).
+  Fixed in docs.
+
+**Next smallest task**: incremental backfill of NSE index history (≈ 250 requests per year at a
+3 s spacing, about 13 minutes per year), then the Phase 3 stylized-facts baseline.
+
+## 2026-11-08 (evening): fetcher unblocked, first real data archived
+
+**Done**
+* Installed WinLibs MinGW-w64 (GCC 16.2.0, binutils 2.47; 264 MB download, 924 MB unpacked).
+  SHA-256 matched the winget manifest. It's project-scoped via `scripts/build_fetcher.ps1`; the
+  global PATH is unchanged.
+* `imrl-fetch` compiles. **7/7 Rust unit tests pass.** Fixes on the first real compile: chrono's
+  `serde` feature, and an INFO level filter on both log layers (the HTTP stack's TRACE output was
+  flooding the console and log file).
+* **First real fetch.** NSE index closes for 2–6 Nov 2026: 5 requests, all HTTP 200, all
+  archived read-only. The backfill of 4 dates took 9.1 s (≥ 3 s spacing respected). A re-run made
+  no request. A future date was refused before any network call.
+* `imrl register-raw` imported all 5 files (re-hash OK); a second run imported nothing. Rust's
+  file id equals Python's sha256 and equals the earlier manual probe of the same file.
+* Python tests: 32 pass.
+
+**Resources**: fetcher 0.9 s for one file, peak ≈ 13 MB, binary 7.1 MB. A release build
+from scratch takes about 80 s, incremental about 3 s.
+
+**Next smallest task**: loader from the archived NSE index CSVs into `price_bars` (validation-gated,
+idempotent). Needs the parsing-location decision (architecture.md §4, item 2).
+
+## 2026-11-08 (later): Rust toolchain and fetcher
+
+**Done**
+* Installed Rust 1.99.1, GNU toolchain, minimal profile (1.0 GB; user PATH gains
+  `%USERPROFILE%\.cargo\bin`). The installer was unsigned, so its SHA-256 was checked against the
+  checksum published on static.rust-lang.org (match). Hello-world compiles and links.
+* `rust/ingestion` = `imrl-fetch`. It reads the same config/*.yaml and refuses sources whose status
+  isn't `automatable`. It never requests weekends or listed holidays, and keeps a ≥ 3 s gap
+  between requests. It retries only network errors and 5xx, and treats 404 as `not_published`.
+  It rejects HTML or unexpected headers, archives content-addressed read-only files with the same
+  layout as Python, and appends a JSON-line manifest. It is incremental: an archived date makes
+  no request.
+* Python: ordered schema migrations (v1 → v2 adds `fetch_events`). `imrl register-raw` imports
+  the manifest into fetch_events, raw_files and source_checks, re-hashes every archived file
+  first, and records a `raw_integrity` error instead of importing a mismatched file. Commands
+  refuse to run on an outdated schema. Real database migrated to v2.
+* Tests: **32 Python tests pass**.
+
+**Blocked**
+* `imrl-fetch` does **not compile**. The toolchain's bundled `dlltool` can't find the GNU
+  assembler (`as.exe`) that current `windows-sys` builds need (details and options:
+  architecture.md §4). The 6 Rust unit tests are written but have never run. No real file has
+  been fetched by the new code.
+
+## 2026-11-08: Phase 1 foundation
+
+**Done**
+* Environment assessed (docs/architecture.md §1). Rust is not installed; Python via uv (3.12.10).
+* Data sources probed once each. NSE index closes, NSE and BSE bhavcopy and AMFI NAVs are
+  automatable. RBI blocks scripts (HTTP 418). FBIL uses reCAPTCHA. Five sources still to
+  investigate (docs/data_sources.md).
+* Python package `imrl`: DuckDB schema v1 (provenance on every row, point-in-time macro table),
+  immutable content-addressed raw archive, source registry and instrument master (34 NSE
+  indices, names verified against NSE's own file), SQL validation suite, freshness report, job
+  runner (locks, ledger, duplicate-run skip, crash recovery), JSON-line logs, CLI.
+* Verified Black-Litterman module brought in from earlier research, with tests.
+* Tests: **30 passed**. They include an end-to-end check that archives a real NSE file
+  (06-11-2026), maps all 34 instruments and validates clean.
+
+**Resource use** (measured inside the interpreter)
+| command | work time | peak working set |
+|---|---|---|
+| status | 0.07 s | 69 MB |
+| validate | 0.09 s | 70 MB |
+| export-parquet | 0.06 s | 66 MB |
+Interpreter startup adds about 0.5 s. Database file: 2.3 MB (empty). Measuring from outside the
+process reports about 11 MB, because `.venv\Scripts\python.exe` is uv's launcher process, not
+the interpreter.
+
+**Bugs found and fixed during testing**
+* `init` opened its run-ledger entry before the schema existed (order fixed: migrate first).
+* DuckDB 2.0 `printf('%s', double)` is rejected, so validation messages now use casts.
+
+**Not done / known gaps**
+* No production loaders yet. The real-file test uses test-local SQL, on purpose.
+* Market holiday calendar not populated. Freshness counts weekdays only and says so.
+* Rust toolchain absent. Fetcher not started (decision pending: docs/architecture.md §4).
+* Corporate-action adjustment not designed yet (needed before long-horizon stock returns).
+* Nothing committed to git yet. The repository is initialised only.
+
+**Next smallest useful task**
+Decide on Rust (or approve Python fetching for now), then build the NSE index-close fetcher and
+loader for one day, idempotent and with validation, and backfill incrementally.

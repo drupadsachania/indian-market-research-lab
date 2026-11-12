@@ -1,0 +1,16 @@
+# Exchange calendar used by freshness and validation checks.
+#
+# nse_equity (holidays): NOT YET POPULATED. The official source (NSE's yearly holiday circular) must
+# be confirmed before dates are entered. Until then freshness counts weekdays only, and says so.
+status: unpopulated
+source: null
+nse_equity: []   # list of YYYY-MM-DD dates
+
+# Special live sessions on non-trading days (e.g. Diwali Muhurat on a weekend). A bar on one of these
+# dates is a real session, not a weekend error. Each entry needs evidence.
+special_sessions:
+  - {date: 2016-10-30, event: Muhurat, evidence: "NSE file published; Nifty 50 volume 9.2% of prior session (research/2026-11-08_muhurat)"}
+  - {date: 2019-10-27, event: Muhurat, evidence: "NSE file published; Nifty 50 volume 19.9% of prior session"}
+  - {date: 2020-11-14, event: Muhurat, evidence: "NSE file published; Nifty 50 volume 21.0% of prior session"}
+  - {date: 2023-11-12, event: Muhurat, evidence: "NSE file published; Nifty 50 volume 24.5% of prior session"}
+  - {date: 2026-11-08, event: Muhurat, evidence: "NSE circular NSE/CMTR/76941 dated 2026-10-19"}

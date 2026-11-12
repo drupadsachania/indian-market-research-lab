@@ -1,0 +1,168 @@
+"""Command-line entry point: `uv run imrl <command>` (manual) or via scripts/*.ps1 (scheduled)."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+
+from imrl import db, registry, storage, validation
+from imrl.config import load_settings, utc_now
+from imrl.jobs import JobAlreadyRunning, job_run
+from imrl.logs import setup_logging
+
+
+def cmd_init(settings, con, log, args) -> int:
+    version = db.migrate(con)  # must precede job_run, which writes to the job_runs table
+    with job_run(settings, con, "init", f"init:{utc_now().isoformat()}", logger=log) as ctx:
+        n_src = registry.load_sources(con, settings.config_dir / "sources.yaml")
+        n_inst = registry.load_instruments(con, settings.config_dir / "instruments.yaml")
+        ctx.detail = f"schema v{version}; {n_src} sources; {n_inst} instruments"
+        print(f"initialised: {ctx.detail}; database {settings.db_path}")
+    return 0
+
+
+def cmd_status(settings, con, log, args) -> int:
+    print(f"database: {settings.db_path}  (schema v{db.current_version(con)})")
+    for t, n in db.table_counts(con).items():
+        print(f"  {t:<16} {n:>10,} rows")
+    print("\nsources by status:")
+    for status, n in con.execute("SELECT status, count(*) FROM sources GROUP BY 1 ORDER BY 1").fetchall():
+        print(f"  {status:<16} {n}")
+    fr = validation.freshness_report(con, settings)
+    counts = Counter(r["status"] for r in fr)
+    cal = fr[0]["calendar"] if fr else "n/a"
+    print(f"\ndaily-instrument freshness ({len(fr)} instruments, calendar: {cal}): "
+          + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    print("\nlast job runs:")
+    for row in con.execute("SELECT job_name, status, started_at_utc, finished_at_utc FROM job_runs "
+                           "ORDER BY started_at_utc DESC LIMIT 5").fetchall():
+        print(f"  {row[0]:<14} {row[1]:<12} start {row[2]} UTC  end {row[3]}")
+    return 0
+
+
+def cmd_validate(settings, con, log, args) -> int:
+    with job_run(settings, con, "validate", f"validate:{utc_now().isoformat()}", logger=log) as ctx:
+        issues = validation.check_price_bars(con, "price_bars", settings)
+        validation.save_issues(con, issues, ctx.run_id)
+        sync = validation.sync_quality_status(con, issues)
+        if sync["before"] != sync["after"]:
+            print(f"quality_status re-synced: {sync['before']} -> {sync['after']}")
+        by = Counter((i.severity, i.check) for i in issues)
+        ctx.detail = f"{len(issues)} issues"
+        print(f"price_bars: {len(issues)} issues" + ("" if issues else " (table has "
+              f"{con.execute('SELECT count(*) FROM price_bars').fetchone()[0]} rows)"))
+        for (sev, chk), n in sorted(by.items()):
+            print(f"  {sev:<8} {chk:<30} {n}")
+    return 1 if any(i.severity == "error" for i in issues) else 0
+
+
+def cmd_export(settings, con, log, args) -> int:
+    for table in ("price_bars", "observations"):
+        out = storage.export_parquet(settings, con, table)
+        print(f"exported {table} -> {out}")
+    return 0
+
+
+def cmd_register_raw(settings, con, log, args) -> int:
+    from imrl.raw_import import import_manifest
+    with job_run(settings, con, "register_raw", f"register_raw:{utc_now().isoformat()}", logger=log) as ctx:
+        counts = import_manifest(settings, con, run_id=ctx.run_id)
+        ctx.detail = ", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or "manifest empty or absent"
+        print(f"register-raw: {ctx.detail}")
+    return 1 if counts.get("integrity_failed") else 0
+
+
+def cmd_load(settings, con, log, args) -> int:
+    from imrl.loaders import nse_cm, nse_fo, nse_index_close
+    rejected_total = 0
+    with job_run(settings, con, "load", f"load:{utc_now().isoformat()}", logger=log) as ctx:
+        details = []
+        for name, loader in (("nse_index_close", nse_index_close), ("nse_cm", nse_cm), ("nse_fo", nse_fo)):
+            results = loader.load_pending(settings, con, ctx.run_id)
+            rejected = [r for r in results if r["status"] == "rejected"]
+            rejected_total += len(rejected)
+            inserted = sum(r.get("rows_inserted", 0) for r in results)
+            quarantined = sum(r.get("quarantined", 0) for r in results)
+            for r in rejected:
+                print(f"  REJECTED {name} {r.get('obs_date')}: {r['detail']}")
+            details.append(f"{name}: {len(results)} files, {inserted:,} rows inserted, "
+                           f"{quarantined} rows quarantined, {len(rejected)} files rejected")
+        ctx.detail = "; ".join(details)
+        print("load: " + "\n      ".join(details))
+    return 1 if rejected_total else 0
+
+
+def cmd_coverage(settings, con, log, args) -> int:
+    from imrl.coverage import coverage, weekdays_without_file
+    rows = coverage(con)
+    print(f"{'instrument':<28}{'first':>12}{'last':>12}{'bars':>7}{'years':>7}{'gaps':>6}{'flagged':>9}")
+    for r in rows:
+        print(f"{r['instrument_id']:<28}{str(r['first'] or '-'):>12}{str(r['last'] or '-'):>12}{r['bars']:>7}"
+              f"{(r['years'] if r['years'] is not None else '-'):>7}{(r['gaps'] if r['gaps'] is not None else '-'):>6}"
+              f"{r['flagged']:>9}")
+    missing = weekdays_without_file(con)
+    print(f"\nweekdays with no NSE file (404; holidays or unpublished): {len(missing)}"
+          + (f", e.g. {', '.join(str(d) for d in missing[:6])}" if missing else ""))
+    return 0
+
+
+def cmd_analytics(settings, con, log, args) -> int:
+    import time
+    from imrl.market import breadth, report, returns, snapshot, stylized
+    with job_run(settings, con, "analytics", f"analytics:{utc_now().isoformat()}", logger=log) as ctx:
+        steps = []
+        for name, fn in (("returns", returns.build), ("stylized", stylized.build), ("snapshot", snapshot.build),
+                         ("breadth", breadth.build)):
+            t = time.perf_counter()
+            res = fn(con)
+            steps.append(f"{name}: {res} ({time.perf_counter() - t:.1f}s)")
+        path = report.write(settings, con)
+        ctx.detail = "; ".join(steps)
+        print("\n".join(steps) + f"\nreport: {path}")
+    return 0
+
+
+def cmd_dashboard(settings, con, log, args) -> int:
+    from imrl.dashboard import write
+    path = write(settings, con)
+    print(f"dashboard written: {path}")
+    if args.open:
+        import os
+        os.startfile(path)  # opens in the default browser on Windows
+    return 0
+
+
+COMMANDS = {"init": cmd_init, "status": cmd_status, "validate": cmd_validate, "export-parquet": cmd_export,
+            "register-raw": cmd_register_raw, "load": cmd_load, "coverage": cmd_coverage,
+            "dashboard": cmd_dashboard, "analytics": cmd_analytics}
+
+
+def _compact(settings) -> int:
+    r = db.compact(settings)
+    print(f"compacted {r['tables']} tables, {r['rows']:,} rows: {r['before_bytes']/2**20:,.0f} MB -> "
+          f"{r['after_bytes']/2**20:,.0f} MB. Original kept at {r['backup']} (delete it once you're satisfied).")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="imrl", description="Indian Market Research Lab")
+    ap.add_argument("--root", help="repository root (default: this checkout)")
+    ap.add_argument("command", choices=sorted(list(COMMANDS) + ["compact"]))
+    ap.add_argument("--open", action="store_true", help="dashboard: open the file in the default browser")
+    args = ap.parse_args(argv)
+    settings = load_settings(args.root)
+    settings.ensure_dirs()
+    if args.command == "compact":  # needs exclusive access: no connection may be open
+        return _compact(settings)
+    log = setup_logging(settings, console=False)
+    con = db.connect(settings)
+    try:
+        if args.command != "init" and db.current_version(con) < db.SCHEMA_VERSION:
+            print(f"database schema v{db.current_version(con)} is behind v{db.SCHEMA_VERSION}; "
+                  "run `imrl init` first")
+            return 2
+        return COMMANDS[args.command](settings, con, log, args)
+    except JobAlreadyRunning as exc:
+        print(f"skipped: {exc}")
+        return 3
+    finally:
+        con.close()

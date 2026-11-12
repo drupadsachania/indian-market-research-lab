@@ -1,0 +1,22 @@
+[package]
+name = "imrl-fetch"
+version = "0.1.0"
+edition = "2024"
+description = "IMRL fetcher: polite downloads into the immutable raw archive + JSON-lines manifest"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+clap = { version = "4", features = ["derive"] }
+# native-tls uses Windows schannel: no C compiler needed with the GNU toolchain
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"   # read the existing config/*.yaml so URLs live in one place
+sha2 = "0.10"        # content-addressed archive, must equal Python's sha256
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std", "registry"] }
+
+[profile.release]
+opt-level = 2

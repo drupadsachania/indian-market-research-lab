@@ -1,0 +1,45 @@
+# Seed instrument master. `source_symbol` is copied verbatim from NSE's ind_close_all file
+# (06-11-2026), so loaders can map rows without guessing.
+# asset_class: equity_index | volatility_index | bond_index | money_market_index | equity | etf |
+#              mutual_fund | gsec | tbill | sdl | future | option | ipo | macro_indicator | fx | commodity
+defaults: {exchange: NSE, source_id: nse_index_close, currency: INR, frequency: daily}
+
+instruments:
+  # Broad market
+  - {id: NSE_IDX:NIFTY_50,            source_symbol: "Nifty 50",            asset_class: equity_index, category: broad}
+  - {id: NSE_IDX:NIFTY_NEXT_50,       source_symbol: "Nifty Next 50",       asset_class: equity_index, category: broad}
+  - {id: NSE_IDX:NIFTY_100,           source_symbol: "Nifty 100",           asset_class: equity_index, category: broad}
+  - {id: NSE_IDX:NIFTY_500,           source_symbol: "Nifty 500",           asset_class: equity_index, category: broad}
+  - {id: NSE_IDX:NIFTY_MIDCAP_150,    source_symbol: "Nifty Midcap 150",    asset_class: equity_index, category: broad}
+  - {id: NSE_IDX:NIFTY_SMALLCAP_250,  source_symbol: "Nifty Smallcap 250",  asset_class: equity_index, category: broad}
+  - {id: NSE_IDX:NIFTY_MICROCAP_250,  source_symbol: "Nifty Microcap 250",  asset_class: equity_index, category: broad}
+  # Sectoral
+  - {id: NSE_IDX:NIFTY_BANK,          source_symbol: "Nifty Bank",          asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_PRIVATE_BANK,  source_symbol: "Nifty Private Bank",  asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_PSU_BANK,      source_symbol: "Nifty PSU Bank",      asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_FIN_SERVICES,  source_symbol: "Nifty Financial Services", asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_IT,            source_symbol: "Nifty IT",            asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_PHARMA,        source_symbol: "Nifty Pharma",        asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_HEALTHCARE,    source_symbol: "Nifty Healthcare Index", asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_FMCG,          source_symbol: "Nifty FMCG",          asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_AUTO,          source_symbol: "Nifty Auto",          asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_METAL,         source_symbol: "Nifty Metal",         asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_ENERGY,        source_symbol: "Nifty Energy",        asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_OIL_GAS,       source_symbol: "Nifty Oil & Gas",     asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_REALTY,        source_symbol: "Nifty Realty",        asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_MEDIA,         source_symbol: "Nifty Media",         asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_CONSUMER_DUR,  source_symbol: "Nifty Consumer Durables", asset_class: equity_index, category: sector}
+  - {id: NSE_IDX:NIFTY_INFRA,         source_symbol: "Nifty Infrastructure", asset_class: equity_index, category: thematic}
+  - {id: NSE_IDX:NIFTY_COMMODITIES,   source_symbol: "Nifty Commodities",   asset_class: equity_index, category: thematic}
+  - {id: NSE_IDX:NIFTY_CONSUMPTION,   source_symbol: "Nifty India Consumption", asset_class: equity_index, category: thematic}
+  - {id: NSE_IDX:NIFTY_PSE,           source_symbol: "Nifty PSE",           asset_class: equity_index, category: thematic}
+  - {id: NSE_IDX:NIFTY_IPO,           source_symbol: "Nifty IPO",           asset_class: equity_index, category: thematic}
+  # Volatility
+  - {id: NSE_IDX:INDIA_VIX,           source_symbol: "India VIX",           asset_class: volatility_index, category: volatility}
+  # Government securities (NSE-computed indices: automatable proxy while FBIL/RBI are blocked)
+  - {id: NSE_IDX:GSEC_10Y_BENCHMARK,  source_symbol: "Nifty 10 yr Benchmark G-Sec", asset_class: bond_index, category: gsec}
+  - {id: NSE_IDX:GSEC_COMPOSITE,      source_symbol: "Nifty Composite G-sec Index", asset_class: bond_index, category: gsec}
+  - {id: NSE_IDX:GSEC_4_8Y,           source_symbol: "Nifty 4-8 yr G-Sec Index",    asset_class: bond_index, category: gsec}
+  - {id: NSE_IDX:GSEC_8_13Y,          source_symbol: "Nifty 8-13 yr G-Sec",         asset_class: bond_index, category: gsec}
+  - {id: NSE_IDX:GSEC_15Y_PLUS,       source_symbol: "Nifty 15 yr and above G-Sec Index", asset_class: bond_index, category: gsec}
+  - {id: NSE_IDX:RATE_1D,             source_symbol: "Nifty 1D Rate Index",         asset_class: money_market_index, category: overnight}

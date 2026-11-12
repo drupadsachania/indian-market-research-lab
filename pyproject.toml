@@ -1,0 +1,33 @@
+[project]
+name = "imrl"
+version = "0.1.0"
+description = "Indian Market Research Lab: local, single-user market research platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "duckdb>=1.1",   # analytical database + CSV/ZIP/Parquet I/O
+    "pyyaml>=6.0",   # configuration
+    "tzdata>=2024.1",# IANA tz database for zoneinfo on Windows (Asia/Kolkata)
+    "numpy>=2.0",    # portfolio / risk maths (Black-Litterman)
+    "plotly>=5.20",  # only to embed plotly.js in the offline static dashboard
+    "scipy>=1.13",   # p-values for statistical tests (chi-square); spec-approved
+]
+
+[project.scripts]
+imrl = "imrl.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/imrl"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"python/imrl/schema.sql" = "imrl/schema.sql"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

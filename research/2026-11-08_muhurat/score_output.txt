@@ -1,0 +1,9 @@
+source file 6c9a4ff82fc0 dated ['08-11-2026'] (147 indices)
+India VIX            none            17.47 ->      18.43  +5.50%  direction n/a  range n/a
+NIFTY Midcap 100     up          60,606.65 ->  60,688.15  +0.13%  direction HIT  range IN  brier 0.008
+NIFTY Smallcap 100   outperform  18,975.05 ->  19,166.40  +1.01% vs Nifty 50 -0.18%  direction HIT  range n/a  brier 0.008
+NIFTY Smallcap 100   up          18,975.05 ->  19,166.40  +1.01%  direction HIT  range IN  brier 0.008
+Nifty 50             up          25,030.35 ->  24,986.40  -0.18%  direction MISS  range IN  brier 0.592
+Nifty Bank           up          59,086.00 ->  58,850.65  -0.40%  direction MISS  range IN  brier 0.479
+
+directional hits 3/5; mean Brier 0.219 (0 = perfect; 0.25 = always saying 50%)

@@ -1,0 +1,2 @@
+# Test fixtures are byte-exact copies of NSE source files: never convert line endings.
+tests/fixtures/** -text

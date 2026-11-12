@@ -1,0 +1,206 @@
+# Source registry. status: automatable | blocked | manual | to_investigate
+# Every entry reflects a real probe (see docs/data_sources.md). Nothing here is assumed.
+sources:
+  - id: nse_index_close
+    name: NSE daily index closing values (all indices)
+    owner: NSE Indices Ltd
+    url: https://nsearchives.nseindia.com/content/indices/ind_close_all_{DDMMYYYY}.csv
+    expect_prefix: "Index Name,Index Date"   # fetcher rejects anything else (e.g. an HTML error page)
+    method: download_csv
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Price indices (plus P/E, P/B, div yield). TRI not included. Published after close.
+
+  - id: nse_cm_bhavcopy
+    name: NSE capital-market bhavcopy (UDiFF format)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{YYYYMMDD}_F_0000.csv.zip
+    expect_prefix: "PK"          # zip archive
+    valid_from: 2024-07-05       # probed: 404 for 2021-11-08, 200 for 2024-07-05 (overlap day with legacy)
+    method: download_zip_csv
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Unadjusted prices (PrvsClsgPric is adjusted on ex-dates, so corporate actions can be detected).
+
+  - id: nse_cm_bhavcopy_legacy
+    name: NSE capital-market bhavcopy (legacy format)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/content/historical/EQUITIES/{YYYY}/{MON}/cm{DD}{MON}{YYYY}bhav.csv.zip
+    expect_prefix: "PK"
+    valid_to: 2024-07-05         # probed: 200 for 2024-07-05, 404 for 2024-07-08
+    method: download_zip_csv
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Columns SYMBOL,SERIES,OHLC,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,TOTALTRADES,ISIN. Unadjusted.
+
+  - id: nse_fo_bhavcopy
+    name: NSE F&O bhavcopy (UDiFF format)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_{YYYYMMDD}_F_0000.csv.zip
+    expect_prefix: "PK"
+    method: download_zip_csv
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: About 1.3 MB/day zipped, about 40k contracts/day (index and stock futures and options). Earlier legacy format not yet probed. Research only.
+
+  - id: nse_cm_delivery
+    name: NSE security-wise delivery position (MTO)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/archives/equities/mto/MTO_{DDMMYYYY}.DAT
+    method: download_text
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Fixed record layout with header lines. Delivery quantity and % per security and series.
+
+  - id: amfi_nav_history
+    name: AMFI NAV history (all schemes, date range)
+    owner: AMFI
+    url: https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt={FROM_DD-MON-YYYY}&todt={TO_DD-MON-YYYY}
+    method: download_text_semicolon_range
+    expected_frequency: daily_business_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Large (about 30 MB for 5 weeks, all schemes). Range requests, so it needs a range fetcher, not the daily one.
+
+  - id: iima_factors
+    name: IIM Ahmedabad Indian Fama-French and momentum factors
+    owner: IIM Ahmedabad (Agarwalla, Jacob, Varma)
+    url: https://faculty.iima.ac.in/~iffm/Indian-Fama-French-Momentum/DATA/{RELEASE}_FourFactors_and_Market_Returns_Daily_SurvivorshipBiasAdjusted.csv
+    method: download_csv_release
+    expected_frequency: thrice_yearly_release
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Latest listed release 2025-12. Values may be revised, so store by vintage. Cite W.P. 2013-09-05.
+
+  - id: us_treasury_yields
+    name: US Treasury daily par yield curve
+    owner: US Department of the Treasury
+    url: https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{YYYY}/all?type=daily_treasury_yield_curve&field_tdr_date_value={YYYY}&page&_format=csv
+    method: download_csv_yearly
+    expected_frequency: daily_business_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: One CSV per calendar year (US business days). Native frequency daily (US calendar, not NSE's).
+
+  - id: fred
+    name: FRED (USD/INR DEXINUS, Brent DCOILBRENTEU)
+    owner: Federal Reserve Bank of St. Louis
+    url: https://fred.stlouisfed.org/graph/fredgraph.csv?id={SERIES}
+    method: to_investigate
+    expected_frequency: daily_business_day
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-08
+    limitations: Every connection was reset or timed out on 2026-11-08 (robots.txt too). Not retried.
+
+  - id: bse_cm_bhavcopy
+    name: BSE equity bhavcopy (UDiFF)
+    owner: BSE
+    url: https://www.bseindia.com/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_{YYYYMMDD}_F_0000.CSV
+    method: download_csv
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: No robots.txt published, so fetch conservatively. Unadjusted prices.
+
+  - id: amfi_navall
+    name: AMFI latest NAV, all schemes
+    owner: AMFI
+    url: https://www.amfiindia.com/spages/NAVAll.txt
+    method: download_text_semicolon
+    expected_frequency: daily_business_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-08
+    limitations: Latest NAV only. History needs AMFI's separate NAV-history download (not yet probed).
+
+  - id: rbi_website
+    name: Reserve Bank of India website
+    owner: RBI
+    url: https://www.rbi.org.in/
+    method: manual
+    expected_frequency: varies
+    automatable: false
+    status: blocked
+    last_checked: 2026-11-08
+    limitations: Returns HTTP 418 Unauthorised Access to scripted requests. Do not circumvent.
+
+  - id: rbi_dbie
+    name: RBI Database on Indian Economy (DBIE)
+    owner: RBI
+    url: https://data.rbi.org.in/
+    method: to_investigate
+    expected_frequency: varies
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-08
+    limitations: JavaScript application. Need an official file export or documented API.
+
+  - id: fbil
+    name: Financial Benchmarks India (G-sec valuations, MIBOR, T-bill curves)
+    owner: FBIL
+    url: https://www.fbil.org.in/
+    method: manual
+    expected_frequency: daily_business_day
+    automatable: false
+    status: manual
+    last_checked: 2026-11-08
+    limitations: Site uses reCAPTCHA, so no automation. NSE G-Sec indices are the automatable proxy.
+
+  - id: sebi
+    name: SEBI (offer documents, circulars, statistics)
+    owner: SEBI
+    url: https://www.sebi.gov.in/
+    method: to_investigate
+    expected_frequency: varies
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-08
+    limitations: robots.txt allows crawling. Specific datasets not yet probed.
+
+  - id: ccil
+    name: Clearing Corporation of India
+    owner: CCIL
+    url: https://www.ccilindia.com/
+    method: to_investigate
+    expected_frequency: daily_business_day
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-08
+    limitations: robots.txt allows all. Specific datasets not yet probed.
+
+  - id: mospi
+    name: Ministry of Statistics (CPI, IIP, GDP)
+    owner: MoSPI
+    url: https://www.mospi.gov.in/
+    method: to_investigate
+    expected_frequency: monthly_quarterly
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-08
+    limitations: No robots.txt. Look for an official API before any page parsing.
+
+  - id: nsdl_fpi
+    name: NSDL FPI monitor (foreign portfolio flows)
+    owner: NSDL
+    url: https://www.fpi.nsdl.co.in/
+    method: to_investigate
+    expected_frequency: daily_business_day
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-08
+    limitations: No robots.txt. Report formats not yet probed.
