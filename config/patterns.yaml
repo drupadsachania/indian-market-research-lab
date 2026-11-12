@@ -1,0 +1,12 @@
+# Phase 4 pattern research settings.
+# The split dates were FIXED on 2026-11-12, before any conditional test in this module was run.
+# Changing them after seeing results would turn the out-of-sample period into a fitted one; if they
+# must change, record why in docs/research_log.md.
+split_date: 2022-12-31          # in-sample: outcome known on or before this date; out-of-sample: observed after it
+short_split_date: 2024-06-30    # for series that start Nov 2021 (gold ETF, new listings, equity bhavcopy)
+alpha: 0.05                     # in-sample BH q-value threshold and out-of-sample one-sided p threshold
+horizon_sessions: 21            # forward-return horizon (about one month)
+min_effective_obs: 10           # per group: n_condition / horizon (and n_other / horizon) must reach this
+bootstrap:
+  reps: 2000
+  seed: 20261112

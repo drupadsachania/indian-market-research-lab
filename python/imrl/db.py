@@ -15,6 +15,7 @@ MIGRATIONS = [
     (4, "migrations/004_forecasts.sql"),
     (5, "migrations/005_cm_bar_extras.sql"),
     (6, "migrations/006_fo_bars.sql"),
+    (7, "migrations/007_patterns.sql"),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

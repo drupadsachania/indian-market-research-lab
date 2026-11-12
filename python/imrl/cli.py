@@ -127,6 +127,31 @@ def cmd_analytics(settings, con, log, args) -> int:
     return 0
 
 
+def cmd_patterns(settings, con, log, args) -> int:
+    """Phase 4: run every hypothesis family, record verdicts, write the pattern report.
+    Needs the Phase 3 tables (regime_daily, ipo_listings, returns_daily): run `imrl analytics` first."""
+    import time
+    from imrl.patterns import engine, families, report as preport
+    need = {"returns_daily", "regime_daily", "ipo_listings"}
+    have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+    if need - have:
+        print(f"missing Phase 3 tables {sorted(need - have)}: run `imrl analytics` first")
+        return 2
+    with job_run(settings, con, "patterns", f"patterns:{utc_now().isoformat()}", logger=log) as ctx:
+        t = time.perf_counter()
+        cfg = engine.Settings.load(settings)
+        items = families.all_families(con, cfg.horizon)
+        as_of = con.execute("SELECT max(obs_date) FROM regime_daily").fetchone()[0]
+        run_id = engine.run(con, cfg, items, as_of)
+        counts = con.execute("SELECT status, count(*) FROM pattern_verdicts WHERE run_id = ? GROUP BY 1 ORDER BY 2 DESC",
+                             [run_id]).fetchall()
+        path = preport.write(settings, con, run_id)
+        ctx.detail = f"run {run_id}: {len(items)} hypotheses; " + ", ".join(f"{s} {n}" for s, n in counts)
+        print(ctx.detail + f" ({time.perf_counter() - t:.1f}s)")
+        print(f"report: {path}")
+    return 0
+
+
 def cmd_dashboard(settings, con, log, args) -> int:
     from imrl.dashboard import write
     path = write(settings, con)
@@ -139,7 +164,7 @@ def cmd_dashboard(settings, con, log, args) -> int:
 
 COMMANDS = {"init": cmd_init, "status": cmd_status, "validate": cmd_validate, "export-parquet": cmd_export,
             "register-raw": cmd_register_raw, "load": cmd_load, "coverage": cmd_coverage,
-            "dashboard": cmd_dashboard, "analytics": cmd_analytics}
+            "dashboard": cmd_dashboard, "analytics": cmd_analytics, "patterns": cmd_patterns}
 
 
 def _compact(settings) -> int:

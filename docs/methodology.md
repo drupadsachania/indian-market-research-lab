@@ -94,6 +94,39 @@ All outputs are derived tables rebuilt from `price_bars` on every run (`returns_
   full-chain PCR**. Basis = near-month future settle / underlying − 1, annualised × 365 / days to expiry.
   Stock futures classed by sign of OI change × price change (descriptive, not a signal).
 
+## Phase 4 pattern research (`imrl patterns`, patterns-v1)
+Runs after `imrl analytics`. Code: `python/imrl/patterns/` (stats, engine, families, report).
+Settings: `config/patterns.yaml` (split dates fixed 2026-11-12, before any test was run).
+
+* **Registry.** Each hypothesis has an id, family, title, exact definition, effect, limitations and
+  alternative explanations (`pattern_hypotheses`). The spec is hashed; a changed definition under
+  the same id is refused, so it needs a new id. Runs, results and verdicts are append-only.
+  (The registry was cleared once on 2026-11-12, after one development run, before the first
+  recorded run; only titles and report formatting changed, no test rule.)
+* **Split.** In-sample = observations whose outcome is fully known on or before `split_date`
+  (2022-12-31). Out-of-sample = observations made after it. Forward windows that straddle the split
+  are dropped, so nothing leaks across. Series that start in Nov 2021 (gold ETF, listings) use
+  `short_split_date` (2024-06-30).
+* **Estimation.** OLS `y = a + b d (+ controls)`. Overlapping h-session forward returns use
+  Newey-West HAC errors with h lags (Bartlett kernel). Non-overlapping data uses the
+  floor(4(n/100)^(2/9)) rule. Listings use cluster-robust errors (CR1) by listing month. p-values use
+  t with n−k (or G−1) df. A 95% moving-block bootstrap (block ≥ h, 2,000 resamples, fixed seed;
+  clusters resampled for listings) is reported alongside.
+* **Multiple testing.** Benjamini-Hochberg q-values within each family, in-sample.
+* **Minimum data.** Each group needs ≥ 10 independent observations (count ÷ horizon, or distinct
+  months for listings) in both samples. A regression or mean test needs ≥ 30.
+* **Verdicts.** `validated_oos`: in-sample q < 0.05, then out-of-sample same sign with one-sided
+  p < 0.05. `weakened_oos`: same sign, p ≥ 0.05. `failed_oos`: sign reversed. Otherwise
+  `not_significant`, `insufficient_data` or `data_unavailable`. A by-calendar-year sign count is
+  shown as a descriptive stability check (looser floor: 2 independent observations per group). It
+  does not affect the verdict.
+* **Families (v1):** regime → next-month return (4) and realised volatility (positive control);
+  high India VIX (≥ 80th percentile of the previous 250 closes) → next-month return and volatility;
+  20 sector/thematic relative returns after volatile vs calm regimes; sector momentum (3m, 12-1m,
+  top-3 minus bottom-3, monthly); weekday and turn-of-month effects; weekly bank/realty returns on
+  10-year G-Sec index returns controlling for Nifty 50; gold ETF in equity-down weeks and 10%+
+  drawdowns; listing first-month excess return by trend and volatility regime at listing.
+
 ## Black-Litterman (Phase 8, core verified now)
 `imrl.portfolio.black_litterman` reproduces Idzorek (2004) and He & Litterman (1999). See
 `docs/research/black_litterman_notes.md` for conventions (canonical Σ+M vs alternative Σ),

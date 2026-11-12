@@ -3,6 +3,37 @@
 Findings are recorded here: observed facts, statistical relationships (with window and sample
 size), hypotheses, and whether they were validated out of sample.
 
+## 2026-11-12: first pattern-research run (Phase 4, run 67693959, storage/reports/patterns/patterns_2026-11-11.md)
+
+**Type:** 45 tested hypotheses in 8 families, plus 6 registered as untestable (data not loaded).
+Split fixed before testing: in-sample = outcome known by 2022-12-31 (2024-06-30 for series from
+Nov 2021), out-of-sample after. BH q within family; Newey-West or month-clustered errors.
+
+* **Validated out of sample: 1, the positive control.** After a 'volatile' regime, next-month Nifty
+  50 realised volatility is higher: +6.7 pp in-sample (n = 1,476 sessions, 2016-12 → 2022-12,
+  q = 0.006), +3.4 pp out-of-sample (n = 931, 2023-01 → 2026-10, one-sided p < 0.001). This is
+  volatility clustering, a known stylized fact; it shows the engine finds a real effect, and is not a
+  discovery.
+* **Failed out of sample: 2.** (a) Next-month Nifty 50 return after an `up_volatile` regime was
+  −2.4% vs other regimes in-sample (q = 0.021) but +0.4% out-of-sample. (b) Tuesday returns
+  +0.18%/day vs other weekdays in-sample (q = 0.032), −0.07% out-of-sample. Both look like in-sample
+  noise. The Tuesday case is the classic calendar-anomaly pattern of data mining.
+* **Not significant in-sample: 35.** Includes all 20 sector-vs-Nifty relative returns after volatile
+  vs calm regimes, sector momentum (3m and 12-1m), turn-of-month, the other weekdays, bond-price vs
+  bank/realty betas, gold during equity-down weeks and drawdowns (GOLDBEES, Nov 2021 →), and
+  listing excess returns by volatility regime.
+* **Insufficient data: 7.** `down_calm` and `down_volatile` regimes are too rare in one half of the
+  sample, as is the high-VIX state out-of-sample (fewer than 10 independent months). Listings in
+  downtrends cover too few months in-sample, and Nifty Healthcare history is too short.
+* **Not testable (data not loaded):** crude, USD/INR, bond yields, FPI/DII flows, macro releases, ETF NAVs.
+* **Interpretation:** in ten years of NSE index data at a one-month horizon, simple conditional
+  patterns (regime, VIX, sector rotation, calendar) do not survive a fixed out-of-sample split.
+  Volatility is predictable; returns are not, with these tools. That matches the literature, and it
+  is the baseline any later method must beat.
+* **Limitations:** hypotheses were written after seeing the Phase 3 descriptive report (not fully
+  blind); price indices; no costs; few independent episodes, so the power to detect small effects
+  is low. A null result means "not detectable here", not "zero".
+
 ## 2026-11-12: baseline stylized facts of NSE indices (storage/reports/analytics/baseline_2026-11-11.md)
 
 **Type:** observed statistical regularities (descriptive). No out-of-sample claims, no signals.

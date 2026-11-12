@@ -1,5 +1,33 @@
 # Development log
 
+## 2026-11-12 (evening): Phase 4 pattern research engine
+
+* New package `python/imrl/patterns/`:
+  * `stats.py`: OLS with Newey-West or cluster-robust (CR1) errors, block bootstrap, BH q-values.
+    numpy/scipy only: no statsmodels, no pandas.
+  * `engine.py`: registry with spec hashes; leakage-free split; verdicts.
+  * `families.py`: 8 families, 45 testable hypotheses + 6 registered as data-unavailable.
+  * `report.py`: per-hypothesis cards carrying the 7 required fields.
+* Migration v7 (pattern_hypotheses, pattern_runs, pattern_results, pattern_verdicts);
+  `config/patterns.yaml`; `imrl patterns` (~11 s after `imrl analytics`).
+* First recorded run 67693959: 1 validated (the volatility-clustering positive control), 2 failed
+  out of sample, 35 not significant, 7 insufficient data, 6 data not loaded. Findings are in
+  research_log.md.
+* Issues met: the report first used DuckDB's pandas export (pandas isn't installed), so it was
+  rewritten with plain rows. A cp1252 default encoding silently skipped one scripted edit
+  containing an en-dash (files were unharmed). The by-year consistency column was empty for
+  monthly-horizon tests (too few independent months per year), so it now uses a descriptive floor
+  that doesn't affect verdicts.
+* Tests: `tests/test_patterns.py`, 13 tests:
+  * Newey-West vs hand computation, HC/CR1 identity, HAC widening on overlapping sums;
+  * BH vs scipy, bootstrap reproducibility and coverage;
+  * split leakage, verdicts on planted effects, BH within family, refusal of a changed definition;
+  * report fields, forward/weekly helpers.
+
+  **89 tests pass** with warnings as errors.
+* Next smallest useful tasks: load the data that blocks the macro hypotheses (USD/INR, yields,
+  FPI flows; each needs a source decision), or start Phase 5 (news and events).
+
 ## 2026-11-12 (later): Phase 3 complete
 
 * Added NIFTY50/NIFTY100 Equal Weight and CPSE indices (37 configured; index files reloaded) and
