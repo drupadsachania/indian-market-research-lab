@@ -1,8 +1,10 @@
 """Static, offline HTML dashboard: storage/reports/dashboard.html.
 
-Shows OBSERVED data only (levels, session-to-session changes, coverage, data health). No
-statistics, patterns or opinions; those belong to Phase 3+. plotly.js is embedded, so the file
-works with no internet and no server. Regenerate with `imrl dashboard` whenever data changes."""
+Three tabs. Data: OBSERVED data only (levels, session-to-session changes, coverage, data health).
+Indicators and Research (imrl.console): statistics computed in Python from the stored tables, each
+with its method, window and sample size stated, plus Phase 4 pattern verdicts and Phase 5 events.
+plotly.js is embedded, so the file works with no internet and no server. Regenerate with
+`imrl dashboard` whenever data changes."""
 from __future__ import annotations
 
 import html
@@ -11,6 +13,7 @@ from datetime import datetime
 
 import duckdb
 
+from imrl import console
 from imrl.config import Settings
 from imrl.coverage import coverage
 
@@ -126,10 +129,14 @@ def build(settings: Settings, con: duckdb.DuckDBPyConnection) -> str:
              ("F&O contract-days", f"{n_fo:,}")]
     cards_html = "".join(f'<div class="card"><div class="k">{k}</div><div class="v">{html.escape(v)}</div></div>'
                          for k, v in cards)
-    payload = json.dumps(data, separators=(",", ":"))
+    # every "<" escaped as < (valid JSON): embedded text can never open or close a tag in the <script>
+    payload = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    research = json.dumps(console.collect(con, data["dates"], data["series"]), separators=(",", ":"),
+                          allow_nan=False).replace("<", "\\u003c")
 
     return TEMPLATE.format(
         generated=generated, cards=cards_html, plotlyjs=get_plotlyjs(), payload=payload,
+        console_html=console.CONSOLE_HTML, console_js=console.CONSOLE_JS.replace("__R__", research),
         snapshot=_table(["Instrument", "Group", "Last date", "Close", "vs prev. session", "Period high",
                          "Period low", "Quality"], snap_rows, snap_cls),
         coverage=_table(["Instrument", "First", "Last", "Bars", "Years", "Gaps", "Flagged"], cov_rows),
@@ -181,16 +188,27 @@ td:nth-child(n+4) {{ font-variant-numeric:tabular-nums; }}
 .up {{ color:var(--up); }} .down {{ color:var(--down); }} .muted {{ color:var(--muted); }}
 .st {{ padding:1px 8px; border-radius:99px; background:var(--chip); font-size:12px; }}
 .st.automatable {{ color:var(--up); }} .st.blocked {{ color:var(--down); }}
-.two {{ display:grid; grid-template-columns:1fr 1fr; gap:16px; }}
+.two {{ display:grid; grid-template-columns:1fr 1fr; gap:16px; min-width:0; }}
+.two > * {{ min-width:0; }}
+#tabs {{ margin:12px 24px 0; }} #tabs button {{ padding:8px 16px; font-weight:600; }}
+.tab {{ display:grid; gap:16px; min-width:0; }} .tab[hidden] {{ display:none; }}
+label {{ color:var(--muted); font-size:13px; display:inline-flex; gap:6px; align-items:center; }}
+select, input[type=date] {{ font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line);
+  border-radius:8px; padding:5px 8px; max-width:340px; }}
+a {{ color:var(--accent); }}
 @media (max-width:900px) {{ .two {{ grid-template-columns:1fr; }} main, header {{ padding-left:16px; padding-right:16px; }} }}
 footer {{ color:var(--muted); font-size:12px; padding:0 24px 24px; }}
 </style>
 <script>{plotlyjs}</script>
 </head><body>
 <header><h1>Indian Market Research Lab · data dashboard</h1>
-<div class="sub">Generated {generated}. Observed data only: no statistics, patterns or recommendations.
-NSE price indices (not total return). Regenerate with <code>uv run imrl dashboard</code>.</div></header>
+<div class="sub">Generated {generated}. Data tab: observed data only. Indicators and Research: statistics computed from
+stored data, each with its method and window stated. Nothing here is a recommendation. NSE price indices (not total return).
+Regenerate with <code>uv run imrl dashboard</code>.</div></header>
+<div class="seg" id="tabs"><button data-t="tab-data" class="on">Data</button><button data-t="tab-ind">Indicators</button>
+<button data-t="tab-res">Research</button></div>
 <main>
+<div id="tab-data" class="tab">
 <div class="cards">{cards}</div>
 
 <section><h2>Market explorer</h2>
@@ -220,6 +238,8 @@ number of NSE sessions. A cell below it means missing days.</div></section>
 <section><h2>Open quality flags ({n_issues})</h2>{issues}</section>
 <section><h2>Source registry</h2>{sources}</section>
 </div>
+</div>
+{console_html}
 </main>
 <footer>Sources: NSE (nsearchives.nseindia.com). Validation and provenance rules: docs/methodology.md.</footer>
 <script>
@@ -269,6 +289,7 @@ Plotly.newPlot('heat', [{{type: 'heatmap', x: H.months, y: ['NSE sessions'].conc
   hovertemplate: '%{{y}} · %{{x}}: %{{z}} bars<extra></extra>', xgap: 1, ygap: 1}}],
   {{paper_bgcolor: C.bg, plot_bgcolor: C.bg, font: {{color: C.ink, size: 11}}, margin: {{l: 170, r: 10, t: 10, b: 40}},
    yaxis: {{autorange: 'reversed'}}}}, {{displaylogo: false, responsive: true}});
+{console_js}
 </script>
 </body></html>
 """

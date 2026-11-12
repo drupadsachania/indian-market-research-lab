@@ -1,5 +1,64 @@
 # Development log
 
+## 2026-11-12 (late): research console in the dashboard
+
+* `python/imrl/console.py`: Indicators and Research tabs added to `storage/reports/dashboard.html` (still one
+  offline file, ~11.7 MB). All statistics are computed in Python and embedded; the page JavaScript only
+  filters, rebases and draws, plus close/close ratios for the period tool.
+* Indicators (dropdowns: indicator, instrument, underlying, range): price with SMA50/200, drawdown,
+  rv20/rv60/EWMA, relative strength vs Nifty 50, rolling correlation vs Nifty 50 (60/250), point-in-time regime
+  shading, NSE main-board breadth, Nifty/Bank Nifty PCR and basis (slim store). Each has a caption with
+  method, window and sample count.
+* Research: period analysis (any start/end; defaults to the current week), Phase 4 pattern browser
+  (family/verdict filters, effect with robust CI, by-year bars, full card), sector-rotation heatmap, sector
+  correlation matrix (60/250), event browser (session/category/source/tone) with same-session moves, and
+  graph findings by kind.
+* Checked in the browser pane: every indicator renders. Page values match the tables (Nifty 50 rv20 0.1483,
+  drawdown −3.91%, SMA200 23,990.97), and the period tool reproduces the week review (+1.25%, VIX 18.43 → 16.62).
+* Fixed while testing:
+  * the event browser opened on the next (unpriced) session;
+  * escaping only `</` in the embedded JSON left `<script>` text in the page. Now every `<` is `<`.
+* `tests/test_console.py` (4 tests); **105 tests pass**.
+
+## 2026-11-12 (night): Phase 5 news, events and relationship graph
+
+* **Decisions (user):**
+  * sources: official feeds plus publisher RSS (headline and summary only);
+  * interpretation: local FinBERT plus Claude as validator through a scheduled task, no paid API.
+* **Rust fetcher:** `snapshot` mode and source `group`s (news: 7 feeds; reference: Nifty 50/500
+  constituents). 10 Rust tests pass.
+* **Sources probed and registered:**
+  * blocked/stale: RBI (still 418), Moneycontrol (feed stale since 2024);
+  * to investigate: PIB (feeds returned Hindi titles without dates);
+  * skipped: BSE (no robots.txt, JSON endpoints only).
+* **Migrations v8–v11:** news_items, events, event_entities, event_reviews, graph_nodes/edges,
+  index_constituents, review_queue, graph_findings.
+* **Commands:** `imrl news`, `imrl review-export`, `imrl review-import --file`, `imrl models`.
+  `scripts/daily_news.ps1` runs the whole cycle.
+* **Dependencies:**
+  * networkx (core);
+  * optional `nlp` extra: torch (CPU index) and transformers. About 1 GB installed, plus the FinBERT
+    model at 418 MB under storage/models/; I removed a duplicate .bin weights file.
+  * `[tool.uv] exclude-newer = 2026-10-29` so only releases at least 2 weeks old resolve; this rolled
+    back 3 packages, including a regex release from 3 days before.
+* **Extractor:** v1 then v2 after the first review (see research_log.md). One development run of v1 was
+  discarded before any review, after NSE link prefixes proved unreliable as symbols (uploader names,
+  XBRL paths) and Mint's auto-generated price pages were found.
+* **Scheduled task:** creating it was blocked by the permission classifier; the exact task is in
+  `scripts/scheduled_task_news_review.md` for the user to create or approve.
+* **Bugs caught by tests:**
+  * with no events, association created column-less placeholder tables, which broke the graph step;
+  * an unclosed file handle in review import.
+* **Tests:** `tests/test_events.py` (12 tests). **101 tests pass** with warnings as errors.
+* **Runtime:**
+  * `imrl news` takes ~4 s with no new items;
+  * a full re-extraction of 2,173 items takes ~80 s, mostly FinBERT load and scoring at 13 ms/item.
+* **Known gaps:**
+  * short company names missed (v3 candidate);
+  * holiday calendar unpopulated (session mapping uses weekdays);
+  * association statistics need weeks of history;
+  * the scheduled task still needs creating.
+
 ## 2026-11-12 (evening): Phase 4 pattern research engine
 
 * New package `python/imrl/patterns/`:

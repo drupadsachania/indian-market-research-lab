@@ -3,6 +3,28 @@
 Findings are recorded here: observed facts, statistical relationships (with window and sample
 size), hypotheses, and whether they were validated out of sample.
 
+## 2026-11-12: first event-intelligence run and first Claude review (Phase 5)
+
+**Type:** system validation, not a market finding.
+
+* **Data:** 2,173 feed items (NSE filings 1,960, SEBI 30, four publishers 180), first snapshot 2026-11-12;
+  one session (12 Nov) of overlap with price data.
+* **Review:** 70 machine interpretations reviewed in 2 batches (Claude, headline and summary only).
+  Extractor v1 agreed on 34/70 (49%), and on 0/10 results filings. The disagreement was systematic:
+  FinBERT correctly reads boilerplate NSE filing text as neutral, and v1 turned that into a *neutral
+  impact*. The substance of those filings is in the attachment, so the honest label is *unclear*. Some
+  filing types also carry a known prior (order win, buyback: positive). Extractor v2 encodes this. It
+  matches all 70 reviewed directions, but that is **in-sample** (the rules were written from these
+  reviews); future batches are the real test.
+* **Co-occurrence, 12 Nov:** 24 significant moves; 9 had a same-session event naming the instrument or its
+  sector (e.g. Page Industries −13.8% with its Q2 results and dividend news), and 15 had none in the feeds.
+  One session is far too little for any association statistic.
+* **Graph, 250 sessions:** 4 sector clusters (financials with consumption-linked sectors; commodity/PSU;
+  defensives/infra/media; IT alone). 21 strong pairs, 1 breakdown (Private Bank ~ Media 60d 0.08 vs 250d 0.39).
+* **Limitations:** RSS windows are short, so coverage is partial; publisher headlines skew to price-move
+  commentary; entity matching misses short company names; FinBERT is trained on English financial news,
+  not Indian exchange filings.
+
 ## 2026-11-12: first pattern-research run (Phase 4, run 67693959, storage/reports/patterns/patterns_2026-11-11.md)
 
 **Type:** 45 tested hypotheses in 8 families, plus 6 registered as untestable (data not loaded).

@@ -267,7 +267,7 @@ mod tests {
                             holidays: vec![] };
         let src = Source { id: "nse_index_close".into(), url: "https://h/f_{DDMMYYYY}.csv".into(),
                            status: "automatable".into(), expect_prefix: Some("A,B".into()),
-                           valid_from: None, valid_to: None };
+                           valid_from: None, valid_to: None, group: None };
         let d1 = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
         let d2 = NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
         let mut m = Manifest::open(&st).unwrap();

@@ -204,3 +204,139 @@ sources:
     status: to_investigate
     last_checked: 2026-11-08
     limitations: No robots.txt. Report formats not yet probed.
+
+  # ---- News and announcements (Phase 5). Fetched with `imrl-fetch snapshot --group news`.
+  # Only the feed itself is stored: headline, summary, link, timestamps. Article pages are never
+  # fetched (publisher copyright; RSS is offered for personal reading). Probed 2026-11-12.
+  - id: nse_announcements
+    name: NSE corporate announcements (RSS)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: robots.txt allows all. Rolling window (about 1,000 items), no history; NSE's own dd-Mon-yyyy timestamps (IST).
+
+  - id: nse_financial_results
+    name: NSE financial results filings (RSS)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: Short rolling window (3 items when probed); results also appear in the announcements feed.
+
+  - id: sebi_rss
+    name: SEBI press releases, orders and circulars (RSS)
+    owner: SEBI
+    url: https://www.sebi.gov.in/sebirss.xml
+    method: rss_snapshot
+    group: news
+    expected_frequency: daily
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: Latest 30 items only.
+
+  - id: et_markets
+    name: Economic Times, Markets (RSS)
+    owner: Times Internet
+    url: https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: Secondary source. robots allows the feed; article pages not fetched. Latest ~50 items; includes global markets.
+
+  - id: bs_markets
+    name: Business Standard, Markets (RSS)
+    owner: Business Standard
+    url: https://www.business-standard.com/rss/markets-106.rss
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: Secondary source. Latest ~35 items.
+
+  - id: mint_markets
+    name: Mint, Markets (RSS)
+    owner: HT Media
+    url: https://www.livemint.com/rss/markets
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: Secondary source. robots blocks only Meta crawlers. Latest ~35 items.
+
+  - id: bl_markets
+    name: The Hindu BusinessLine, Markets (RSS)
+    owner: The Hindu Group
+    url: https://www.thehindubusinessline.com/markets/feeder/default.rss
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-12
+    limitations: Secondary source. Latest ~60 items.
+
+  - id: pib
+    name: Press Information Bureau (government press releases)
+    owner: Government of India
+    url: https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3
+    method: to_investigate
+    expected_frequency: daily
+    automatable: false
+    status: to_investigate
+    last_checked: 2026-11-12
+    limitations: Feed responds, but both probed variants returned Hindi titles and no pubDate. English feed id not yet found.
+
+  - id: moneycontrol_rss
+    name: Moneycontrol market reports (RSS)
+    owner: Network18
+    url: https://www.moneycontrol.com/rss/marketreports.xml
+    method: rss_snapshot
+    expected_frequency: intraday
+    automatable: false
+    status: blocked
+    last_checked: 2026-11-12
+    limitations: Feed is stale (latest item April 2024). Not used.
+
+  # ---- Reference data (Phase 5): index constituents with NSE industry. `imrl-fetch snapshot --group reference`
+  - id: nse_const_nifty50
+    name: NSE Nifty 50 constituents (CSV)
+    owner: NSE Indices
+    url: https://nsearchives.nseindia.com/content/indices/ind_nifty50list.csv
+    method: csv_snapshot
+    group: reference
+    expected_frequency: semiannual_rebalance
+    automatable: true
+    status: automatable
+    expect_prefix: "Company Name,Industry,Symbol"
+    last_checked: 2026-11-12
+    limitations: Current membership only; history accumulates from snapshots.
+
+  - id: nse_const_nifty500
+    name: NSE Nifty 500 constituents (CSV)
+    owner: NSE Indices
+    url: https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv
+    method: csv_snapshot
+    group: reference
+    expected_frequency: semiannual_rebalance
+    automatable: true
+    status: automatable
+    expect_prefix: "Company Name,Industry,Symbol"
+    last_checked: 2026-11-12
+    limitations: Current membership only (501 rows when probed). Industry = NSE's own classification.

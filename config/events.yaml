@@ -1,0 +1,189 @@
+# Phase 5 event rules (extractor v2; v1 = first version, 2026-11-12). Deterministic and versioned: change a rule -> bump
+# extractor_version in python/imrl/events/extract.py so old interpretations stay reproducible.
+
+# Reliability is a property of the SOURCE, kept separate from interpretation confidence.
+source_reliability:
+  official: [nse_announcements, nse_financial_results, sebi_rss]
+  secondary: [et_markets, bs_markets, mint_markets, bl_markets]
+
+# NSE announcement subjects (text after "|SUBJECT:"), matched case-insensitively as substrings, first
+# match wins. routine = statutory/administrative filing, rarely price-relevant on its own.
+nse_subjects:
+  - {match: "financial result", category: corporate_earnings, sub: results, routine: false}
+  - {match: "integrated filing- financial", category: corporate_earnings, sub: results, routine: false}
+  - {match: "outcome of board meeting", category: corporate_announcement, sub: board_outcome, routine: false}
+  - {match: "bagging/receiving of orders", category: corporate_announcement, sub: order_win, routine: false, prior: positive}
+  - {match: "acquisition", category: corporate_announcement, sub: acquisition, routine: false}
+  - {match: "amalgamation", category: corporate_announcement, sub: merger, routine: false}
+  - {match: "scheme of arrangement", category: corporate_announcement, sub: merger, routine: false}
+  - {match: "buyback", category: corporate_announcement, sub: buyback, routine: false, prior: positive}
+  - {match: "dividend", category: corporate_announcement, sub: dividend, routine: false, prior: positive}
+  - {match: "bonus", category: corporate_announcement, sub: bonus_split, routine: false}
+  - {match: "split", category: corporate_announcement, sub: bonus_split, routine: false}
+  - {match: "alteration of capital", category: corporate_announcement, sub: fund_raising, routine: false}
+  - {match: "fund raising", category: corporate_announcement, sub: fund_raising, routine: false}
+  - {match: "allotment of securities", category: corporate_announcement, sub: allotment, routine: false}
+  - {match: "credit rating", category: corporate_announcement, sub: credit_rating, routine: false}
+  - {match: "pendency of litigation", category: corporate_announcement, sub: litigation, routine: false}
+  - {match: "disclosure of material issue", category: corporate_announcement, sub: material_issue, routine: false}
+  - {match: "spurt in volume", category: corporate_announcement, sub: exchange_clarification, routine: false}
+  - {match: "clarification", category: corporate_announcement, sub: exchange_clarification, routine: false}
+  - {match: "capacity addition", category: industry_specific, sub: capacity, routine: false}
+  - {match: "resignation", category: corporate_announcement, sub: management_change, routine: false}
+  - {match: "cessation", category: corporate_announcement, sub: management_change, routine: false}
+  - {match: "change in management", category: corporate_announcement, sub: management_change, routine: false}
+  - {match: "change in directors", category: corporate_announcement, sub: management_change, routine: false}
+  - {match: "appointment", category: corporate_announcement, sub: management_change, routine: false}
+  - {match: "press release", category: corporate_announcement, sub: press_release, routine: false}
+  - {match: "declaration of nav", category: corporate_announcement, sub: nav_declaration, routine: true}
+  - {match: "analyst", category: corporate_announcement, sub: investor_communication, routine: true}
+  - {match: "investor presentation", category: corporate_announcement, sub: investor_communication, routine: true}
+  - {match: "newspaper publication", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "monitoring agency", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "statement of deviation", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "utilization of issue proceeds", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "redemption", category: corporate_announcement, sub: debt_servicing, routine: true}
+  - {match: "security cover", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "regulation 5", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "asset/liability", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "trading window", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "record date", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "shareholders meeting", category: corporate_announcement, sub: shareholder_meeting, routine: true}
+  - {match: "board meeting intimation", category: corporate_announcement, sub: board_intimation, routine: true}
+  - {match: "loss of share certificate", category: corporate_announcement, sub: statutory, routine: true}
+  - {match: "", category: corporate_announcement, sub: other, routine: false}
+
+# Publisher pages generated automatically from prices (not news): routine, never scored.
+publisher_noise: ['Share Price Highlights', 'Stock Price History', 'Share Price Live', 'Stock Price Today']
+
+# v2: phrases in an NSE filing's text that set the potential direction (first match wins). Official
+# filings are boilerplate, so FinBERT's 'neutral' there means "no tone in the text", not "no impact".
+nse_phrases:
+  - {match: "delay in submission", direction: negative}
+  - {match: "default in payment", direction: negative}
+  - {match: "non-payment", direction: negative}
+  - {match: "signing of mou", direction: positive}
+
+# Keyword categories for SEBI and publisher items. Regex, case-insensitive, whole words.
+# Score = 2 x title hits + summary hits; highest score wins; ties go to the earlier category.
+categories:
+  rbi_policy: ['RBI', 'Reserve Bank', 'repo rate', 'monetary policy', 'MPC', 'CRR', 'SLR', 'rate cut', 'rate hike', 'Malhotra']
+  economic_release: ['CPI', 'WPI', 'inflation', 'GDP', 'IIP', 'industrial production', 'PMI', 'trade deficit', 'fiscal deficit',
+                     'current account', 'core sector', 'forex reserves', 'GST collection', 'unemployment', 'jobs data']
+  government_policy: ['budget', 'finance ministry', 'FinMin', 'Sitharaman', 'cabinet', 'government', 'Centre', 'PLI', 'customs duty',
+                      'excise', 'disinvestment', 'divestment', 'ministry', 'GST council', 'policy']
+  regulatory: ['SEBI', 'regulator', 'circular', 'adjudication', 'settlement order', 'penalty', 'consultation paper', 'ban', 'NSE', 'BSE']
+  ipo: ['IPO', 'public issue', 'listing', 'lists', 'debut', 'DRHP', 'RHP', 'anchor investors', 'price band', 'subscribed',
+        'subscription', 'GMP', 'grey market', 'allotment status', 'OFS']
+  corporate_earnings: ['Q1', 'Q2', 'Q3', 'Q4', 'quarterly results', 'results', 'net profit', 'profit', 'revenue', 'earnings', 'EBITDA',
+                       'margin', 'guidance', 'PAT']
+  corporate_announcement: ['acquisition', 'acquire', 'merger', 'stake', 'investment', 'invest', 'pledges', 'expansion', 'plant', 'block deal', 'bulk deal', 'buyback', 'dividend', 'bonus',
+                           'stock split', 'order', 'contract', 'appoints', 'resigns', 'CEO', 'promoter', 'pledge', 'QIP', 'fund raise']
+  global_economy: ['Fed', 'Federal Reserve', 'Powell', 'Wall Street', 'US stocks', 'Nasdaq', 'Dow', 'S&P 500', 'Treasury', 'ECB',
+                   'China', 'Japan', 'Nikkei', 'global', 'dollar index', 'recession', 'US economy']
+  geopolitics: ['war', 'sanction', 'sanctions', 'tariff', 'tariffs', 'conflict', 'geopolitical', 'Iran', 'Israel', 'Russia', 'Ukraine',
+                'Pakistan', 'border', 'missile', 'trade deal', 'trade war']
+  industry_specific: ['auto sales', 'sales volume', 'cement', 'telecom', 'steel prices', 'monsoon', 'kharif', 'rabi', 'sugar',
+                      'aviation', 'airline', 'real estate', 'housing sales', 'power demand', 'freight']
+  technology: ['AI', 'artificial intelligence', 'semiconductor', 'chip', 'chips', 'GPU', 'data centre', 'data center', 'EV',
+               'electric vehicle', 'battery', '5G', 'cloud', 'software', 'Nvidia']
+  market_commentary: ['Sensex', 'Nifty', 'stock market today', 'stocks to buy', 'stocks to watch', 'market outlook', 'closing bell',
+                      'opening bell', 'trade setup', 'technical', 'target price', 'buy or sell', 'top gainers', 'top losers', 'FII', 'DII',
+                      'RSI', 'rally', 'share price', 'shares', 'stocks', 'stock', 'mutual fund', 'MF', 'SIP', 'portfolio']
+
+# Entities. Sectors map to NSE sector index instrument ids (graph nodes).
+sector_keywords:
+  NSE_IDX:NIFTY_BANK: ['bank', 'banks', 'banking', 'lender', 'lenders', 'NPA', 'deposits', 'credit growth']
+  NSE_IDX:NIFTY_PSU_BANK: ['PSU bank', 'PSU banks', 'public sector bank', 'state-run bank', 'state-owned bank']
+  NSE_IDX:NIFTY_FIN_SERVICES: ['NBFC', 'NBFCs', 'insurer', 'insurance', 'AMC', 'broking', 'microfinance', 'fintech']
+  NSE_IDX:NIFTY_IT: ['IT services', 'IT stocks', 'IT sector', 'software services', 'tech services', 'outsourcing']
+  NSE_IDX:NIFTY_PHARMA: ['pharma', 'pharmaceutical', 'drugmaker', 'drug', 'USFDA', 'generic']
+  NSE_IDX:NIFTY_HEALTHCARE: ['hospital', 'hospitals', 'healthcare', 'diagnostics']
+  NSE_IDX:NIFTY_AUTO: ['auto', 'automaker', 'automobile', 'car sales', 'two-wheeler', 'passenger vehicle', 'tractor']
+  NSE_IDX:NIFTY_METAL: ['metal', 'metals', 'steel', 'aluminium', 'aluminum', 'copper', 'zinc', 'iron ore']
+  NSE_IDX:NIFTY_REALTY: ['realty', 'real estate', 'housing sales', 'developer', 'developers']
+  NSE_IDX:NIFTY_FMCG: ['FMCG', 'consumer goods', 'staples', 'packaged food']
+  NSE_IDX:NIFTY_OIL_GAS: ['oil marketing', 'OMC', 'OMCs', 'refiner', 'refining', 'natural gas', 'city gas']
+  NSE_IDX:NIFTY_ENERGY: ['power', 'electricity', 'renewable', 'solar', 'thermal', 'energy']
+  NSE_IDX:NIFTY_MEDIA: ['media', 'broadcaster', 'OTT', 'entertainment']
+  NSE_IDX:NIFTY_CONSUMER_DUR: ['consumer durables', 'appliances', 'jewellery', 'electronics']
+  NSE_IDX:NIFTY_INFRA: ['infrastructure', 'infra', 'roads', 'highway', 'ports', 'railway', 'capex']
+
+macro_keywords:
+  macro:inflation: ['inflation', 'CPI', 'WPI']
+  macro:growth: ['GDP', 'IIP', 'PMI', 'industrial production', 'growth']
+  macro:policy_rate: ['repo rate', 'rate cut', 'rate hike', 'monetary policy', 'MPC']
+  macro:fiscal: ['fiscal deficit', 'budget', 'borrowing', 'tax']
+  macro:flows: ['FII', 'FIIs', 'FPI', 'FPIs', 'DII', 'DIIs', 'foreign investors', 'inflows', 'outflows']
+  currency:USDINR: ['rupee', 'INR', 'USD/INR', 'dollar']
+  commodity:crude: ['crude', 'oil prices', 'Brent', 'WTI']
+  commodity:gold: ['gold', 'bullion']
+  commodity:silver: ['silver']
+  bond:gsec: ['bond yield', 'bond yields', 'G-Sec', 'G-sec', 'gilt', '10-year yield', 'government bonds']
+  index:NIFTY_50: ['Nifty', 'Nifty 50', 'Nifty50']
+  index:SENSEX: ['Sensex']
+  regulator:SEBI: ['SEBI', 'Sebi']
+  regulator:RBI: ['RBI', 'Reserve Bank']
+
+# Company-name aliases that full-name matching can't get (short or popular names). Symbol must exist.
+aliases:
+  RELIANCE: ['Reliance Industries', 'RIL']
+  TCS: ['TCS', 'Tata Consultancy']
+  INFY: ['Infosys']
+  HDFCBANK: ['HDFC Bank']
+  ICICIBANK: ['ICICI Bank']
+  SBIN: ['SBI', 'State Bank of India']
+  BHARTIARTL: ['Bharti Airtel', 'Airtel']
+  ITC: ['ITC']
+  LT: ['L&T', 'Larsen & Toubro', 'Larsen and Toubro']
+  HINDUNILVR: ['HUL', 'Hindustan Unilever']
+  KOTAKBANK: ['Kotak Mahindra Bank', 'Kotak Bank']
+  AXISBANK: ['Axis Bank']
+  BAJFINANCE: ['Bajaj Finance']
+  MARUTI: ['Maruti Suzuki', 'Maruti']
+  TATAMOTORS: ['Tata Motors']
+  TATASTEEL: ['Tata Steel']
+  WIPRO: ['Wipro']
+  HCLTECH: ['HCLTech', 'HCL Tech', 'HCL Technologies']
+  SUNPHARMA: ['Sun Pharma']
+  ADANIENT: ['Adani Enterprises']
+  ONGC: ['ONGC']
+  NTPC: ['NTPC']
+  COALINDIA: ['Coal India']
+  ASIANPAINT: ['Asian Paints']
+  TITAN: ['Titan']
+  ZOMATO: ['Zomato', 'Eternal']
+  MEESHO: ['Meesho']
+  NYKAA: ['Nykaa']
+  PAYTM: ['Paytm']
+  IRCTC: ['IRCTC']
+
+# NSE industry (constituent files) -> sector index node, for stock -> sector exposure edges.
+industry_to_sector:
+  Financial Services: NSE_IDX:NIFTY_FIN_SERVICES
+  Information Technology: NSE_IDX:NIFTY_IT
+  Healthcare: NSE_IDX:NIFTY_HEALTHCARE
+  Automobile and Auto Components: NSE_IDX:NIFTY_AUTO
+  Metals & Mining: NSE_IDX:NIFTY_METAL
+  Realty: NSE_IDX:NIFTY_REALTY
+  Fast Moving Consumer Goods: NSE_IDX:NIFTY_FMCG
+  Oil Gas & Consumable Fuels: NSE_IDX:NIFTY_OIL_GAS
+  Power: NSE_IDX:NIFTY_ENERGY
+  Media Entertainment & Publication: NSE_IDX:NIFTY_MEDIA
+  Consumer Durables: NSE_IDX:NIFTY_CONSUMER_DUR
+  Construction: NSE_IDX:NIFTY_INFRA
+  Capital Goods: NSE_IDX:NIFTY_INFRA
+  Telecommunication: NSE_IDX:NIFTY_INFRA
+  Construction Materials: NSE_IDX:NIFTY_COMMODITIES
+  Chemicals: NSE_IDX:NIFTY_COMMODITIES
+  Consumer Services: NSE_IDX:NIFTY_CONSUMPTION
+  Services: NSE_IDX:NIFTY_CONSUMPTION
+  Textiles: NSE_IDX:NIFTY_CONSUMPTION
+  Diversified: NSE_IDX:NIFTY_500
+  Forest Materials: NSE_IDX:NIFTY_COMMODITIES
+
+# FinBERT thresholds. direction = FinBERT label when its probability >= direction_min, else 'unclear'.
+sentiment:
+  model: ProsusAI/finbert
+  direction_min: 0.60
+  high_confidence_min: 0.85

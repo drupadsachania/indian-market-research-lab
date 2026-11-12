@@ -1,0 +1,28 @@
+# HYPOTHESISED economic transmission links (basis: hypothesised). These are textbook channels written
+# down so they can be tested later; they are NOT observed relationships and the graph labels them so.
+# sign: expected direction of the effect of a RISE in src on dst.
+transmission:
+  - {src: "commodity:crude", dst: "NSE_IDX:NIFTY_OIL_GAS", sign: "mixed", rationale: "Upstream producers gain, oil marketing companies lose margins when crude rises."}
+  - {src: "commodity:crude", dst: "macro:inflation", sign: "+", rationale: "Fuel and transport costs feed into CPI and WPI."}
+  - {src: "commodity:crude", dst: "currency:USDINR", sign: "+", rationale: "India imports most of its crude; a larger import bill weakens the rupee."}
+  - {src: "currency:USDINR", dst: "NSE_IDX:NIFTY_IT", sign: "+", rationale: "IT services earn in dollars; a weaker rupee lifts rupee revenue."}
+  - {src: "currency:USDINR", dst: "NSE_IDX:NIFTY_PHARMA", sign: "+", rationale: "Generic exporters earn in dollars."}
+  - {src: "macro:policy_rate", dst: "NSE_IDX:NIFTY_BANK", sign: "mixed", rationale: "Rate moves change margins, credit growth and bond-portfolio values."}
+  - {src: "macro:policy_rate", dst: "NSE_IDX:NIFTY_REALTY", sign: "-", rationale: "Higher home-loan rates reduce housing demand."}
+  - {src: "macro:policy_rate", dst: "bond:gsec", sign: "-", rationale: "Bond prices fall when policy rates rise."}
+  - {src: "macro:inflation", dst: "macro:policy_rate", sign: "+", rationale: "RBI targets CPI inflation (4% +/- 2%)."}
+  - {src: "macro:flows", dst: "NSE_IDX:NIFTY_50", sign: "+", rationale: "Foreign flows concentrate in large caps."}
+  - {src: "commodity:gold", dst: "NSE_IDX:NIFTY_CONSUMER_DUR", sign: "mixed", rationale: "Jewellers are in consumer durables; gold prices change demand and inventory gains."}
+  - {src: "commodity:crude", dst: "NSE_IDX:NIFTY_FMCG", sign: "-", rationale: "Packaging and input costs are crude-linked."}
+
+macro_labels:
+  "commodity:crude": "Crude oil"
+  "commodity:gold": "Gold"
+  "commodity:silver": "Silver"
+  "currency:USDINR": "USD/INR"
+  "macro:inflation": "Inflation"
+  "macro:growth": "Growth (GDP, IIP, PMI)"
+  "macro:policy_rate": "RBI policy rate"
+  "macro:fiscal": "Fiscal policy"
+  "macro:flows": "Institutional flows"
+  "bond:gsec": "Government bond yields"

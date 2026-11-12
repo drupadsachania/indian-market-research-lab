@@ -45,6 +45,16 @@ enum Cmd {
         #[arg(long)]
         allow_weekend: bool,
     },
+    /// Fetch the CURRENT content of feed-like sources (no per-date URL), e.g. --group news.
+    /// Each run archives the bytes once; identical content is recorded as a duplicate, not stored again.
+    Snapshot {
+        /// Source id(s); repeatable
+        #[arg(long)]
+        source: Vec<String>,
+        /// Every automatable source with this `group` in config/sources.yaml
+        #[arg(long)]
+        group: Option<String>,
+    },
 }
 
 /// Dates in [from, to] that could be trading days: weekdays (or every day with `allow_weekend`)
@@ -124,6 +134,36 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             }
             tracing::info!(skipped_already_archived = skipped, failures, "fetch run finished");
+            Ok(failures == 0)
+        }
+        Cmd::Snapshot { source, group } => {
+            let mut sources = Vec::new();
+            for id in &source {
+                sources.push(config::Source::load(&cli.root, id)?);
+            }
+            if let Some(g) = &group {
+                sources.extend(config::Source::load_group(&cli.root, g)?);
+            }
+            anyhow::ensure!(!sources.is_empty(), "nothing to fetch: give --source or a --group with automatable sources");
+            for s in &sources {
+                anyhow::ensure!(!s.is_daily_template(), "source {} has a per-date URL template; use `daily`", s.id);
+            }
+            let today = settings.today_ist();
+            tracing::info!(sources = sources.len(), "snapshot run");
+            let mut manifest = archive::Manifest::open(&settings)?;
+            let mut client = fetch::PoliteClient::new(&settings)?;
+            let mut failures = 0usize;
+            // one failing source never stops the others
+            for s in &sources {
+                let outcome = client.get(&s.url);
+                let ev = archive::record(&settings, &mut manifest, s, today, &s.url, outcome, Utc::now())
+                    .with_context(|| format!("recording {}", s.url))?;
+                if ev.outcome == "failed" || ev.outcome == "invalid_content" || ev.outcome == "not_published" {
+                    failures += 1;
+                    tracing::warn!(source = %s.id, outcome = %ev.outcome, detail = ?ev.detail, "snapshot source failed");
+                }
+            }
+            tracing::info!(failures, "snapshot run finished");
             Ok(failures == 0)
         }
     }

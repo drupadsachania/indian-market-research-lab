@@ -72,11 +72,12 @@ def cmd_register_raw(settings, con, log, args) -> int:
 
 
 def cmd_load(settings, con, log, args) -> int:
-    from imrl.loaders import nse_cm, nse_fo, nse_index_close
+    from imrl.loaders import news_rss, nse_cm, nse_constituents, nse_fo, nse_index_close
     rejected_total = 0
     with job_run(settings, con, "load", f"load:{utc_now().isoformat()}", logger=log) as ctx:
         details = []
-        for name, loader in (("nse_index_close", nse_index_close), ("nse_cm", nse_cm), ("nse_fo", nse_fo)):
+        for name, loader in (("nse_index_close", nse_index_close), ("nse_cm", nse_cm), ("nse_fo", nse_fo),
+                             ("news_rss", news_rss), ("nse_constituents", nse_constituents)):
             results = loader.load_pending(settings, con, ctx.run_id)
             rejected = [r for r in results if r["status"] == "rejected"]
             rejected_total += len(rejected)
@@ -152,6 +153,60 @@ def cmd_patterns(settings, con, log, args) -> int:
     return 0
 
 
+def cmd_news(settings, con, log, args) -> int:
+    """Phase 5: load new feed snapshots, extract events (rules + FinBERT), link events to same-session
+    moves, snapshot the relationship graph, write the event report. Fetching is done by imrl-fetch."""
+    import time
+    from imrl.events import association, extract, graph, report as ereport, rules as R
+    from imrl.loaders import news_rss, nse_constituents
+    with job_run(settings, con, "news", f"news:{utc_now().isoformat()}", logger=log) as ctx:
+        steps = []
+        for name, fn in (("load news", lambda: sum(r.get("rows_inserted", 0) for r in news_rss.load_pending(settings, con, ctx.run_id))),
+                         ("load constituents", lambda: sum(r.get("rows_inserted", 0) for r in nse_constituents.load_pending(settings, con, ctx.run_id))),
+                         ("extract events", lambda: extract.run(settings, con)),
+                         ("associate", lambda: association.build(con, R.Rules.load(settings, con))),
+                         ("graph", lambda: graph.build(settings, con, R.Rules.load(settings, con)))):
+            t = time.perf_counter()
+            res = fn()
+            steps.append(f"{name}: {res} ({time.perf_counter() - t:.1f}s)")
+        path = ereport.write(settings, con)
+        ctx.detail = "; ".join(steps)
+        for line in steps:
+            print(line)
+        print(f"report: {path}")
+    return 0
+
+
+def cmd_review_export(settings, con, log, args) -> int:
+    from imrl.events import review
+    path, n = review.export(settings, con, limit=args.limit or 120)
+    print(f"exported {n} items for review: {path}" if path else "nothing to review")
+    return 0
+
+
+def cmd_review_import(settings, con, log, args) -> int:
+    from imrl.events import review
+    if not args.file:
+        print("--file is required")
+        return 2
+    try:
+        n = review.import_file(settings, con, args.file)
+    except review.ReviewError as e:
+        print(f"review file rejected: {e}")
+        return 1
+    print(f"imported {n} reviews from {args.file}")
+    return 0
+
+
+def cmd_models(settings, con, log, args) -> int:
+    """One-time download of the local FinBERT model into storage/models/ (about 440 MB)."""
+    from imrl.config import load_yaml
+    from imrl.events import sentiment
+    repo = load_yaml(settings.config_dir / "events.yaml")["sentiment"]["model"]
+    print(f"{repo}: {sentiment.download(settings, repo)}")
+    return 0
+
+
 def cmd_dashboard(settings, con, log, args) -> int:
     from imrl.dashboard import write
     path = write(settings, con)
@@ -164,7 +219,9 @@ def cmd_dashboard(settings, con, log, args) -> int:
 
 COMMANDS = {"init": cmd_init, "status": cmd_status, "validate": cmd_validate, "export-parquet": cmd_export,
             "register-raw": cmd_register_raw, "load": cmd_load, "coverage": cmd_coverage,
-            "dashboard": cmd_dashboard, "analytics": cmd_analytics, "patterns": cmd_patterns}
+            "dashboard": cmd_dashboard, "analytics": cmd_analytics, "patterns": cmd_patterns,
+            "news": cmd_news, "review-export": cmd_review_export, "review-import": cmd_review_import,
+            "models": cmd_models}
 
 
 def _compact(settings) -> int:
@@ -179,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", help="repository root (default: this checkout)")
     ap.add_argument("command", choices=sorted(list(COMMANDS) + ["compact"]))
     ap.add_argument("--open", action="store_true", help="dashboard: open the file in the default browser")
+    ap.add_argument("--file", help="review-import: the review JSON written by the reviewer")
+    ap.add_argument("--limit", type=int, help="review-export: maximum items in the batch (default 120)")
     args = ap.parse_args(argv)
     settings = load_settings(args.root)
     settings.ensure_dirs()

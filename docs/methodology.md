@@ -127,6 +127,43 @@ Settings: `config/patterns.yaml` (split dates fixed 2026-11-12, before any test 
   10-year G-Sec index returns controlling for Nifty 50; gold ETF in equity-down weeks and 10%+
   drawdowns; listing first-month excess return by trend and volatility regime at listing.
 
+## Phase 5 news, events and relationship graph (`imrl news`, extractor v2, assoc-v1, graph-v1)
+Code: `python/imrl/events/`, loaders `news_rss`, `nse_constituents`. Rules: `config/events.yaml`;
+hypothesised channels: `config/graph.yaml`. Daily cycle: `scripts/daily_news.ps1`.
+
+* **Collection.** `imrl-fetch snapshot --group news` stores each feed's bytes once (identical content
+  is a duplicate). Only headline, publisher summary (<= 1,000 chars), link and timestamps are kept;
+  article pages are never fetched. Feeds have no history, so the record starts at the first snapshot
+  (2026-11-12). NSE's announcements feed holds about 20 hours, so it must be fetched at least twice a day.
+* **Classification (deterministic).** NSE filings by their SUBJECT (43 rules, 15 marked routine:
+  NAV declarations, statutory notices, trading-window filings and the like). SEBI and publisher items by
+  whole-word keyword scores (title x2 + summary). Publisher auto-generated price pages are routine.
+* **Entities.** NSE filings: exact company-name match against NSE's constituent lists, then names learned
+  from filing links that carry a valid symbol, then the link symbol. Publishers: whole-word company
+  names (Nifty 500 names and aliases), sector and macro keywords. Known gap: registered names with "Co."
+  ("Tata Power Co.") miss headline usage ("Tata Power").
+* **Tone (local FinBERT, ProsusAI/finbert@0bc2ac10).** Scored on "title. summary" for non-routine items.
+  `direction` is the tone of the text for the named entities, not a forecast. Official filings use a
+  filing-type prior (order win, buyback, dividend positive; delay or default negative), otherwise FinBERT
+  only if positive or negative with p >= 0.60, otherwise `unclear`. (v1 mapped FinBERT 'neutral' on
+  boilerplate filings to a neutral impact; review showed this was wrong.)
+* **Confidence vs reliability.** `source_reliability` (official | secondary) belongs to the source;
+  `interpretation_confidence` (low | medium | high) belongs to the interpretation; both are stored.
+* **Session mapping.** Published before 15:30 IST on a session day: that session; otherwise the next
+  weekday not in the holiday list (holiday list still unpopulated).
+* **Review (Claude, local).** `imrl review-export` makes a batch ordered by materiality; a Claude Code
+  scheduled task (`scripts/scheduled_task_news_review.md`) judges each item from its headline and summary only;
+  `imrl review-import` validates it strictly and appends `event_reviews`. Events are never changed; a
+  systematic disagreement leads to a new extractor version.
+* **Event-market co-occurrence.** Significant move: index |r| >= 2σ; main-board stock |r| >= max(5%, 3σ)
+  with turnover >= ₹5 crore (σ from the previous 60 sessions). A link means the event named the
+  instrument (or its sector) in the same session. It is not causal, and tone vs move sign is only reported.
+* **Graph.** NetworkX snapshot per session in `graph_nodes`/`graph_edges` (+ GraphML). Each edge's basis
+  is observed (correlations with window and n, event associations), structural (index membership, NSE
+  industry, ETF underlying) or hypothesised (config/graph.yaml). Findings: strong (250d corr >= 0.80),
+  changing (60d corr moved >= 0.25 in 20 sessions, or 3-year extreme), breakdown (60d <= 250d − 0.30),
+  clusters (greedy modularity on 250d corr >= 0.5), cross-cluster (60d >= 0.70), worth investigating.
+
 ## Black-Litterman (Phase 8, core verified now)
 `imrl.portfolio.black_litterman` reproduces Idzorek (2004) and He & Litterman (1999). See
 `docs/research/black_litterman_notes.md` for conventions (canonical Σ+M vs alternative Σ),

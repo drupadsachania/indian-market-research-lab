@@ -92,6 +92,9 @@ pub struct Source {
     pub valid_from: Option<NaiveDate>,
     #[serde(default)]
     pub valid_to: Option<NaiveDate>,
+    /// Snapshot sources (feeds without a per-date URL) can be fetched together by group, e.g. "news".
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 impl Source {
@@ -104,6 +107,16 @@ impl Source {
             bail!("source {id} has status {:?}; only 'automatable' sources may be fetched", s.status);
         }
         Ok(s)
+    }
+
+    /// Every automatable source in a group (blocked or manual sources in the group are skipped).
+    pub fn load_group(root: &Path, group: &str) -> Result<Vec<Self>> {
+        let path = root.join("config/sources.yaml");
+        let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let f: SourcesFile = serde_yaml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        Ok(f.sources.into_iter()
+            .filter(|s| s.group.as_deref() == Some(group) && s.status == "automatable")
+            .collect())
     }
 
     pub fn url_for(&self, d: NaiveDate) -> String {
@@ -135,7 +148,7 @@ mod tests {
     #[test]
     fn url_templates_expand() {
         let s = Source { id: "x".into(), status: "automatable".into(), expect_prefix: None,
-                         url: "https://h/a_{DDMMYYYY}_{YYYYMMDD}.csv".into(), valid_from: None, valid_to: None };
+                         url: "https://h/a_{DDMMYYYY}_{YYYYMMDD}.csv".into(), valid_from: None, valid_to: None, group: None };
         let d = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
         assert_eq!(s.url_for(d), "https://h/a_06112026_20261106.csv");
         let legacy = Source { url: "https://h/EQUITIES/{YYYY}/{MON}/cm{DD}{MON}{YYYY}bhav.csv.zip".into(), ..s };
@@ -147,9 +160,17 @@ mod tests {
     fn validity_window_clips_requests() {
         let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
         let s = Source { id: "x".into(), status: "automatable".into(), expect_prefix: None, url: "u".into(),
-                         valid_from: Some(d("2024-07-05")), valid_to: None };
+                         valid_from: Some(d("2024-07-05")), valid_to: None, group: None };
         assert_eq!(s.clip(d("2021-11-08"), d("2026-11-06")), Some((d("2024-07-05"), d("2026-11-06"))));
         assert_eq!(s.clip(d("2021-11-08"), d("2023-01-01")), None);
+    }
+
+    #[test]
+    fn news_group_loads_snapshot_sources_only() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let g = Source::load_group(&root, "news").unwrap();
+        assert!(g.len() >= 5, "news group has {} sources", g.len());
+        assert!(g.iter().all(|s| !s.is_daily_template() && s.status == "automatable"));
     }
 
     #[test]

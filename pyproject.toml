@@ -10,6 +10,15 @@ dependencies = [
     "numpy>=2.0",    # portfolio / risk maths (Black-Litterman)
     "plotly>=5.20",  # only to embed plotly.js in the offline static dashboard
     "scipy>=1.13",   # p-values for statistical tests (chi-square); spec-approved
+    "networkx>=3.3,<4",  # Phase 5 market relationship graph (spec section 9); pure Python
+]
+
+[project.optional-dependencies]
+# Phase 5 sentiment (user decision 2026-11-12: local FinBERT, no paid API). CPU-only torch.
+# Without this extra the event pipeline still runs and records sentiment as unavailable.
+nlp = [
+    "torch>=2.5,<3",
+    "transformers>=4.46,<5",
 ]
 
 [project.scripts]
@@ -22,6 +31,14 @@ dev = ["pytest>=8.0"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
 [tool.hatch.build.targets.wheel]
 packages = ["python/imrl"]
 
@@ -31,3 +48,7 @@ packages = ["python/imrl"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.uv]
+# Supply-chain hygiene: resolve only package releases at least ~2 weeks old (bump deliberately).
+exclude-newer = "2026-10-29T00:00:00Z"
