@@ -13,6 +13,9 @@ instruments:
   - {id: NSE_IDX:NIFTY_MIDCAP_150,    source_symbol: "Nifty Midcap 150",    asset_class: equity_index, category: broad}
   - {id: NSE_IDX:NIFTY_SMALLCAP_250,  source_symbol: "Nifty Smallcap 250",  asset_class: equity_index, category: broad}
   - {id: NSE_IDX:NIFTY_MICROCAP_250,  source_symbol: "Nifty Microcap 250",  asset_class: equity_index, category: broad}
+  # Equal-weight twins: cap-weight minus equal-weight measures leadership concentration
+  - {id: NSE_IDX:NIFTY100_EQUAL_WEIGHT, source_symbol: "Nifty100 Equal Weight", asset_class: equity_index, category: equal_weight}
+  - {id: NSE_IDX:NIFTY50_EQUAL_WEIGHT,  source_symbol: "NIFTY50 Equal Weight",  asset_class: equity_index, category: equal_weight}
   # Sectoral
   - {id: NSE_IDX:NIFTY_BANK,          source_symbol: "Nifty Bank",          asset_class: equity_index, category: sector}
   - {id: NSE_IDX:NIFTY_PRIVATE_BANK,  source_symbol: "Nifty Private Bank",  asset_class: equity_index, category: sector}
@@ -33,6 +36,7 @@ instruments:
   - {id: NSE_IDX:NIFTY_COMMODITIES,   source_symbol: "Nifty Commodities",   asset_class: equity_index, category: thematic}
   - {id: NSE_IDX:NIFTY_CONSUMPTION,   source_symbol: "Nifty India Consumption", asset_class: equity_index, category: thematic}
   - {id: NSE_IDX:NIFTY_PSE,           source_symbol: "Nifty PSE",           asset_class: equity_index, category: thematic}
+  - {id: NSE_IDX:NIFTY_CPSE,          source_symbol: "Nifty CPSE",          asset_class: equity_index, category: thematic}
   - {id: NSE_IDX:NIFTY_IPO,           source_symbol: "Nifty IPO",           asset_class: equity_index, category: thematic}
   # Volatility
   - {id: NSE_IDX:INDIA_VIX,           source_symbol: "India VIX",           asset_class: volatility_index, category: volatility}

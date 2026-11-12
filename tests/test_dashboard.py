@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import date
+from pathlib import Path
 
 from imrl import dashboard
 from imrl.loaders import nse_index_close as L
@@ -12,7 +13,7 @@ def test_dashboard_embeds_real_data_offline(settings, con):
         dd, mm, yy = d.split("-")
         _archive(settings, con, REAL.replace("06-11-2026", d), date(int(yy), int(mm), int(dd)), name=f"{d}.csv")
     assert all(r["status"] == "loaded" for r in L.load_pending(settings, con))
-    page = open(dashboard.write(settings, con), encoding="utf-8").read()
+    page = Path(dashboard.write(settings, con)).read_text(encoding="utf-8")
 
     assert "<script src" not in page and "Plotly" in page                  # no external scripts: works offline
     payload = json.loads(re.search(r"const D = (\{.*?\});\n", page, re.S).group(1))

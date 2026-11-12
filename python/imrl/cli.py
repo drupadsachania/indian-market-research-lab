@@ -107,11 +107,17 @@ def cmd_coverage(settings, con, log, args) -> int:
 
 def cmd_analytics(settings, con, log, args) -> int:
     import time
-    from imrl.market import breadth, report, returns, snapshot, stylized
+    from imrl.market import (breadth, correlations, derivatives, etf_tracking, ipo, performance, regimes, report,
+                             returns, snapshot, stylized, volume)
     with job_run(settings, con, "analytics", f"analytics:{utc_now().isoformat()}", logger=log) as ctx:
         steps = []
-        for name, fn in (("returns", returns.build), ("stylized", stylized.build), ("snapshot", snapshot.build),
-                         ("breadth", breadth.build)):
+        for name, fn in (("returns", returns.build), ("periodic", performance.build_periodic),
+                         ("stylized", stylized.build), ("snapshot", snapshot.build), ("breadth", breadth.build),
+                         ("performance", lambda c: performance.build_windows(c, settings)),
+                         ("rotation", performance.build_rotation), ("concentration", performance.build_concentration),
+                         ("correlations", correlations.build), ("regimes", regimes.build), ("volume", volume.build),
+                         ("etf_tracking", lambda c: etf_tracking.build(c, settings)), ("ipo", ipo.build),
+                         ("derivatives", derivatives.build)):
             t = time.perf_counter()
             res = fn(con)
             steps.append(f"{name}: {res} ({time.perf_counter() - t:.1f}s)")

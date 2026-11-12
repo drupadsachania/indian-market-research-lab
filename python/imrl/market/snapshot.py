@@ -40,6 +40,21 @@ def trailing(dates: list[date], closes: np.ndarray, days: int) -> float | None:
     return None if not idx else float(closes[-1] / closes[idx[-1]] - 1)
 
 
+def trend_strength(closes: np.ndarray) -> dict:
+    """sma200_slope_20: % change of the 200-session average over the last 20 sessions.
+    efficiency_60: |net change| / sum of |daily changes| over 60 sessions (1 = straight line, ~0 = choppy).
+    up_days_60: share of the last 60 sessions that closed higher."""
+    out = {"sma200_slope_20": None, "efficiency_60": None, "up_days_60": None}
+    if len(closes) >= 220:
+        out["sma200_slope_20"] = float(closes[-200:].mean() / closes[-220:-20].mean() - 1)
+    if len(closes) >= 61:
+        w = closes[-61:]
+        steps = np.abs(np.diff(w)).sum()
+        out["efficiency_60"] = float(abs(w[-1] - w[0]) / steps) if steps > 0 else None
+        out["up_days_60"] = float((np.diff(w) > 0).mean())
+    return out
+
+
 def latest_run(dates: list[date], prev_dates: list[date]) -> date | None:
     """Start of the most recent unbroken chain of consecutive-session returns (excludes stray early bars).
     `dates`/`prev_dates` come from returns_daily in date order."""
@@ -58,7 +73,8 @@ def build(con: duckdb.DuckDBPyConnection) -> int:
         instrument_id VARCHAR, as_of DATE, close DOUBLE, ret_1s DOUBLE, ret_1m DOUBLE, ret_3m DOUBLE,
         ret_1y DOUBLE, ret_ytd DOUBLE, rv20 DOUBLE, rv60 DOUBLE, ewma_vol DOUBLE, n_returns INTEGER,
         sma50 DOUBLE, sma200 DOUBLE, pct_vs_sma200 DOUBLE, dd_current DOUBLE, mdd_1y DOUBLE, mdd_full DOUBLE,
-        mdd_full_peak DATE, mdd_full_trough DATE, history_start DATE, rel_1y_vs_nifty50 DOUBLE, method_version VARCHAR)""")
+        mdd_full_peak DATE, mdd_full_trough DATE, history_start DATE, rel_1y_vs_nifty50 DOUBLE,
+        sma200_slope_20 DOUBLE, efficiency_60 DOUBLE, up_days_60 DOUBLE, method_version VARCHAR)""")
     ids = [r[0] for r in con.execute(f"SELECT instrument_id FROM instruments WHERE asset_class IN {INDEX_CLASSES}").fetchall()]
     bench = dict(con.execute("SELECT obs_date, close FROM price_bars WHERE instrument_id=?", [BENCHMARK]).fetchall())
     n = 0
@@ -84,13 +100,15 @@ def build(con: duckdb.DuckDBPyConnection) -> int:
         r1y = trailing(dates, closes, 365)
         b_dates = sorted(bench)
         b1y = trailing(b_dates, np.array([bench[d] for d in b_dates]), 365) if b_dates else None
-        con.execute(f"INSERT INTO snapshot_indices VALUES ({','.join('?' * 23)})", [
+        trend = trend_strength(closes)
+        con.execute(f"INSERT INTO snapshot_indices VALUES ({','.join('?' * 26)})", [
             iid, dates[-1], float(closes[-1]), float(closes[-1] / closes[-2] - 1),
             trailing(dates, closes, 30), trailing(dates, closes, 91), r1y,
             float(closes[-1] / closes[ytd_base[-1]] - 1) if ytd_base else None,
             float(rets[-20:].std(ddof=1) * math.sqrt(252)), float(rets[-60:].std(ddof=1) * math.sqrt(252)) if len(rets) >= 60 else None,
             ewma_vol(rets), len(rets), sma50, sma200, None if sma200 is None else float(closes[-1] / sma200 - 1),
             cur, mdd_1y, mdd, dates[pk], dates[tr], dates[0],
-            None if (r1y is None or b1y is None or iid == BENCHMARK) else (1 + r1y) / (1 + b1y) - 1, METHOD_VERSION])
+            None if (r1y is None or b1y is None or iid == BENCHMARK) else (1 + r1y) / (1 + b1y) - 1,
+            trend["sma200_slope_20"], trend["efficiency_60"], trend["up_days_60"], METHOD_VERSION])
         n += 1
     return n

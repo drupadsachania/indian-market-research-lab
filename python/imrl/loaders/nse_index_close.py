@@ -19,7 +19,7 @@ from imrl.storage import raw_path
 from imrl.validation import Issue, check_price_bars, save_issues
 
 LOADER = "nse_index_close"
-VERSION = "2"  # v2: accept month-first dates only when they equal the requested date
+VERSION = "3"  # v2: month-first dates accepted only when equal to the request; v3: re-run for added instruments
 SOURCE_ID = "nse_index_close"
 REQUIRED_COLUMNS = ["Index Name", "Index Date", "Open Index Value", "High Index Value",
                     "Low Index Value", "Closing Index Value", "Volume", "Turnover (Rs. Cr.)"]

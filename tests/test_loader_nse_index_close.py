@@ -26,7 +26,7 @@ def test_real_file_loads_and_reload_is_idempotent(settings, con):
     fid = _archive(settings, con, REAL, date(2026, 11, 6))
     assert L.pending_files(con) == [fid]
     r = L.load_pending(settings, con)[0]
-    assert (r["status"], r["rows_in_file"], r["rows_mapped"], r["rows_inserted"]) == ("loaded", 167, 34, 34)
+    assert (r["status"], r["rows_in_file"], r["rows_mapped"], r["rows_inserted"]) == ("loaded", 167, 37, 37)   # 37 configured indices (incl. equal-weight, CPSE)
     assert _n50(con, date(2026, 11, 6)) == (25030.35, "validated")
     vix = con.execute("SELECT close, volume FROM price_bars WHERE instrument_id='NSE_IDX:INDIA_VIX'").fetchone()
     assert vix == (17.47, None)  # NSE writes '-' for VIX volume -> NULL, not 0
@@ -34,8 +34,8 @@ def test_real_file_loads_and_reload_is_idempotent(settings, con):
     assert abs(turnover - 49834.48e7) < 1  # Rs crore -> rupees
     assert L.pending_files(con) == []
     again = L.load_file(settings, con, fid)
-    assert (again["rows_inserted"], again["rows_existing"]) == (0, 34)
-    assert con.execute("SELECT count(*) FROM price_bars").fetchone()[0] == 34
+    assert (again["rows_inserted"], again["rows_existing"]) == (0, 37)
+    assert con.execute("SELECT count(*) FROM price_bars").fetchone()[0] == 37
 
 
 def test_file_dated_differently_from_request_is_rejected(settings, con):

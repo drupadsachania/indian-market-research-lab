@@ -14,7 +14,7 @@ import duckdb
 from imrl.config import Settings
 from imrl.coverage import coverage
 
-GROUPS = {"broad": "Broad market", "sector": "Sectors", "thematic": "Thematic",
+GROUPS = {"broad": "Broad market", "equal_weight": "Broad market", "sector": "Sectors", "thematic": "Thematic",
           "gsec": "Bonds & rates", "overnight": "Bonds & rates", "volatility": "Volatility"}
 GROUP_ORDER = ["Broad market", "Sectors", "Thematic", "Bonds & rates", "Volatility"]
 

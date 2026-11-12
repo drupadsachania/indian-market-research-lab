@@ -1,5 +1,27 @@
 # Development log
 
+## 2026-11-12 (later): Phase 3 complete
+
+* Added NIFTY50/NIFTY100 Equal Weight and CPSE indices (37 configured; index files reloaded) and
+  `config/etf_benchmarks.yaml` (12 ETFs → benchmark, 4 asset classes).
+* New derived tables: returns_periodic, perf_windows, sector_rotation, concentration, corr_rolling,
+  corr_latest, regime_daily, volume_anomalies, etf_tracking, ipo_listings, deriv_index_daily,
+  deriv_stock_latest. `imrl analytics` runs 14 steps in ~39 s and writes a 13-section report
+  (`storage/reports/analytics/analytics_2026-11-11.md`).
+* Fixes from reviewing real output: correlations rewritten from Python executemany (499 s) to SQL
+  window functions (0.2 s; max difference vs numpy 8.9e-16). Listings excluded rights entitlements
+  (`-RE` symbols) and were renamed "new NSE listings" (BSE-only companies can't be separated without
+  BSE data). SME post-listing returns were all n=0 because SME stocks switch series ST→SM after
+  listing; returns are now ISIN-level across series (SME 1m n = 482, main board 845).
+  The negative Nifty futures basis on 11 Nov was checked against the raw settle price: genuine.
+* Regime docstring said ~470 warm-up sessions; the real figure is 270 (20 + 250). Corrected.
+* Tests: `tests/test_market_phase3.py` (window coverage rule, rolling corr, SQL corr vs numpy, regime
+  look-ahead invariance, trend strength, volume z-score, listing returns across a series switch,
+  PCR/basis, concentration). Updated stale index counts (34 → 37) and an unclosed file in the
+  dashboard test. **76 tests pass** with warnings as errors.
+* Latest state (data to 2026-11-11, descriptive): Nifty 50 regime `up_volatile` since 5 Nov;
+  cap-weight leading equal-weight over 1m/3m but trailing over 1y–5y.
+
 ## 2026-11-12: catch-up, Muhurat scored, Phase 3 started
 
 * The previous session's Muhurat fetch job never ran (the session ended first). Today: fetched 8

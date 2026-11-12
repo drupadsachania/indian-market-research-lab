@@ -1,0 +1,23 @@
+# ETF -> benchmark index, for tracking-difference analysis. Symbols verified present in NSE
+# bhavcopy 2026-11-12. CAVEAT: benchmarks here are NSE PRICE indices; ETF NAVs reinvest dividends,
+# so "ETF minus index" is biased upward by roughly the index dividend yield, less fees.
+etfs:
+  - {symbol: NIFTYBEES,  benchmark: NSE_IDX:NIFTY_50}
+  - {symbol: SETFNIF50,  benchmark: NSE_IDX:NIFTY_50}
+  - {symbol: JUNIORBEES, benchmark: NSE_IDX:NIFTY_NEXT_50}
+  - {symbol: BANKBEES,   benchmark: NSE_IDX:NIFTY_BANK}
+  - {symbol: PSUBNKBEES, benchmark: NSE_IDX:NIFTY_PSU_BANK}
+  - {symbol: ITBEES,     benchmark: NSE_IDX:NIFTY_IT}
+  - {symbol: PHARMABEES, benchmark: NSE_IDX:NIFTY_PHARMA}
+  - {symbol: INFRABEES,  benchmark: NSE_IDX:NIFTY_INFRA}
+  - {symbol: CONSUMBEES, benchmark: NSE_IDX:NIFTY_CONSUMPTION}
+  - {symbol: MID150BEES, benchmark: NSE_IDX:NIFTY_MIDCAP_150}
+  - {symbol: HDFCSML250, benchmark: NSE_IDX:NIFTY_SMALLCAP_250}
+  - {symbol: CPSEETF,    benchmark: NSE_IDX:NIFTY_CPSE}
+
+# Asset-class proxies for cross-asset comparison (gold has no index source yet: an ETF price is used)
+asset_classes:
+  - {name: Equity (Nifty 500),     instrument: NSE_IDX:NIFTY_500}
+  - {name: G-Secs (Composite),     instrument: NSE_IDX:GSEC_COMPOSITE}
+  - {name: Gold (GOLDBEES ETF),    symbol: GOLDBEES}
+  - {name: Cash (Nifty 1D Rate),   instrument: NSE_IDX:RATE_1D}
