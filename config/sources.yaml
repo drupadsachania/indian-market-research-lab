@@ -62,6 +62,23 @@ sources:
     last_checked: 2026-11-08
     limitations: Fixed record layout with header lines. Delivery quantity and % per security and series.
 
+  - id: nse_pr_archive
+    name: NSE daily PR archive (market capitalisation, corporate actions, and other market files)
+    owner: NSE
+    url: https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr/PR{DDMMYY}.zip
+    expect_prefix: "PK"          # zip archive
+    method: download_zip
+    expected_frequency: daily_trading_day
+    automatable: true
+    status: automatable
+    last_checked: 2026-11-14
+    limitations: >-
+      Probed 2026-11-14 (one request per date): 2021-11-09, 2023-01-02, 2024-04-01, 2025-07-01, 2026-11-12, all 200.
+      bcDDMMYYYY.csv = corporate actions announced with ex-dates over roughly the next two weeks (dividend
+      amounts as free text, e.g. "INTDIV - RS 2 PER SH"); a full history needs every day's file. The
+      mcapDDMMYYYY.csv (issue size, close, market cap per security) is absent on 2021-11-09 and 2023-01-02 and
+      present from 2024-04-01, so point-in-time share counts start between those dates.
+
   - id: amfi_nav_history
     name: AMFI NAV history (all schemes, date range)
     owner: AMFI

@@ -122,6 +122,7 @@ impl Source {
     pub fn url_for(&self, d: NaiveDate) -> String {
         self.url
             .replace("{DDMMYYYY}", &d.format("%d%m%Y").to_string())
+            .replace("{DDMMYY}", &d.format("%d%m%y").to_string())
             .replace("{YYYYMMDD}", &d.format("%Y%m%d").to_string())
             .replace("{YYYY}", &d.format("%Y").to_string())
             .replace("{MON}", &d.format("%b").to_string().to_uppercase())
@@ -137,7 +138,7 @@ impl Source {
 
     /// The daily fetcher only handles per-date URL templates.
     pub fn is_daily_template(&self) -> bool {
-        self.url.contains("{DDMMYYYY}") || self.url.contains("{YYYYMMDD}") || self.url.contains("{DD}")
+        ["{DDMMYYYY}", "{DDMMYY}", "{YYYYMMDD}", "{DD}"].iter().any(|t| self.url.contains(t))
     }
 }
 
@@ -154,6 +155,9 @@ mod tests {
         let legacy = Source { url: "https://h/EQUITIES/{YYYY}/{MON}/cm{DD}{MON}{YYYY}bhav.csv.zip".into(), ..s };
         let d2 = NaiveDate::from_ymd_opt(2021, 11, 8).unwrap();
         assert_eq!(legacy.url_for(d2), "https://h/EQUITIES/2021/NOV/cm08NOV2021bhav.csv.zip");
+        let pr = Source { url: "https://h/pr/PR{DDMMYY}.zip".into(), ..legacy };
+        assert_eq!(pr.url_for(d2), "https://h/pr/PR081121.zip");
+        assert!(pr.is_daily_template());
     }
 
     #[test]

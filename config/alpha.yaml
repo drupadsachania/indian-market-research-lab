@@ -1,0 +1,140 @@
+# Phase 6 opportunity research (alpha-v1).
+# PRE-REGISTERED 2026-11-14, before any signal in this file was evaluated on this data.
+# Signal definitions, expected signs, universes, splits, horizons and cost assumptions are fixed here.
+# Changing any of them after seeing results turns the out-of-sample period into a fitted one: a changed
+# definition gets a new signal id, and the reason goes into docs/research_log.md.
+
+alpha: 0.05                       # in-sample BH q threshold; out-of-sample one-sided p threshold
+quantiles: 5                      # quintile portfolios; "top" = quintile 5 (highest signal)
+implementation_lag: 1             # signal at close t; position taken at close t+1 (one full session later)
+
+horizons:                         # sessions held between rebalances (non-overlapping)
+  weekly: 5
+  monthly: 21
+
+min_periods:                      # per sample (in / out of sample); fewer -> insufficient_data
+  weekly: 40
+  monthly: 12
+
+universes:
+  stocks:
+    description: NSE main board, series EQ on the signal date, INE ISIN
+    split_date: 2024-06-30        # same as patterns.yaml short_split_date (bhavcopy starts Nov 2021)
+    min_median_turnover_inr: 100000000   # Rs 10 crore median daily traded value over the previous 60 sessions
+    min_traded_sessions_60: 55
+    min_price_inr: 20
+  fno:
+    description: stocks universe restricted to names with a single-stock future (NSE F&O, data from Jul 2024)
+    split_date: 2025-06-30        # fixed 2026-11-14 before fut_carry was evaluated: about 1 year in, 1.4 years out
+    min_median_turnover_inr: 100000000
+    min_traded_sessions_60: 55
+    min_price_inr: 20
+  sectors:
+    description: NSE sector and thematic price indices (tradable through index funds / ETFs)
+    split_date: 2022-12-31        # same as patterns.yaml split_date (index history from Nov 2015)
+    exclude: [NSE_IDX:NIFTY_IPO]  # starts Jul 2024
+
+benchmark: NSE_IDX:NIFTY_500
+
+# Signals. sign = the direction the literature predicts (+1: higher signal -> higher future return).
+# Each value is computed from data up to and including the close of the signal date only.
+signals:
+  mom_12_1:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: log return over sessions (t-252, t-21] (12-month momentum skipping the last month)
+    source: Jegadeesh & Titman (1993); Asness, Moskowitz & Pedersen (2013)
+  mom_6_1:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: log return over sessions (t-126, t-21]
+    source: Jegadeesh & Titman (1993)
+  rev_1w:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: minus the log return over sessions (t-5, t] (short-term reversal)
+    source: Lehmann (1990); Jegadeesh (1990)
+  rev_1m:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: minus the log return over sessions (t-21, t]
+    source: Jegadeesh (1990)
+  low_vol:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: minus the standard deviation of daily log returns over (t-60, t] (at least 50 returns)
+    source: Ang, Hodrick, Xing & Zhang (2006); Blitz & van Vliet (2007)
+  low_beta:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: minus the OLS beta of daily log returns on Nifty 500 over (t-250, t] (at least 200 pairs)
+    source: Frazzini & Pedersen (2014), betting against beta
+  high_52w:
+    universes: [stocks, sectors]
+    sign: 1
+    definition: log of the adjusted price at t over its maximum in (t-252, t] (0 = at the 52-week high)
+    source: George & Hwang (2004)
+  max_1m:
+    universes: [stocks]
+    sign: 1
+    definition: minus the largest daily log return in (t-21, t] (lottery-like stocks underperform)
+    source: Bali, Cakici & Whitelaw (2011)
+  volume_shock:
+    universes: [stocks]
+    sign: 1
+    definition: log(mean traded value over (t-5, t] / mean traded value over (t-65, t-5])
+    source: Gervais, Kaniel & Mingelgrin (2001), high-volume return premium
+  illiquidity:
+    universes: [stocks]
+    sign: 1
+    definition: mean of |r| / traded value (per Rs crore) over (t-60, t] (Amihud illiquidity)
+    source: Amihud (2002)
+  small_size_proxy:
+    universes: [stocks]
+    sign: 1
+    definition: minus log median traded value over (t-60, t]. A liquidity proxy for size; market cap is not loaded
+    source: Banz (1981); proxy only
+  # Registered 2026-11-14 AFTER the first run of the signals above, but BEFORE this one was evaluated.
+  fut_carry:
+    universes: [fno]
+    sign: 1
+    definition: minus the annualised basis (settle / spot - 1) x 365 / days of the nearest stock future with >= 5 days to expiry
+    source: Koijen, Moskowitz, Pedersen & Vrugt (2018), carry
+  # Registered 2026-11-14 with the NSE PR archive (market cap, dividends), AFTER runs 1-3 of the signals
+  # above and BEFORE these two were evaluated. From alpha-v2 all stock returns are total returns.
+  size_mcap:
+    universes: [stocks]
+    sign: 1
+    definition: minus log market capitalisation at t (NSE mcap file point in time; back-cast with own price returns before a stock's first file)
+    source: Banz (1981); Fama & French (1992)
+  div_yield_12m:
+    universes: [stocks]
+    sign: 1
+    definition: sum over sessions (t-252, t] of dividend per share / NSE previous close on each ex-date
+    source: Litzenberger & Ramaswamy (1979); dividend yield as a value measure
+
+# Trading-cost model for a long-only, delivery-based basket (Indian cash market).
+# Statutory rates checked 2026-11-14 against broker and NSE summaries (Finance Act 2026 did not change
+# delivery STT). Verify against NSE before relying on exact figures; brokerage depends on the broker.
+costs:
+  stt_buy: 0.001                  # 0.1% delivery STT, buy
+  stt_sell: 0.001                 # 0.1% delivery STT, sell
+  stamp_buy: 0.00015              # 0.015% stamp duty, buy only
+  exchange_txn: 0.0000325         # NSE transaction charge (0.00297-0.00325%; the higher figure is used)
+  sebi_fee: 0.000001              # Rs 10 per crore
+  brokerage: 0.0003               # 0.03% per side (assumption; many brokers charge 0 for delivery)
+  gst_rate: 0.18                  # on brokerage + exchange charge + SEBI fee
+  half_spread: 0.0005             # 5 bps assumed half bid-ask spread (no quote data is loaded)
+  impact_coef: 0.5                # square-root impact: coef * daily vol * sqrt(position / median traded value)
+  position_inr: 500000            # assumed size of one position (Rs 5 lakh) for the impact estimate
+  index_round_trip: 0.002         # sector baskets via index funds/ETFs: 0.2% round trip assumed (spread, fees,
+                                  # tracking; ETF STT is far smaller than on shares). Expense ratios are not deducted
+
+board:
+  max_names: 30                   # names shown per board
+  # Highest level available wins, in this order. candidate_oos was ADDED AFTER the first run
+  # (2026-11-14): no stock signal could pass in-sample with 18 monthly periods. It is a post-hoc tier,
+  # with BH control across all out-of-sample tests, and its baskets are evidence only once tracked forward.
+  include_status: [validated_oos, weakened_oos, candidate_oos]
+  # A signal drives a board only if its out-of-sample mean NET excess is positive (added 2026-11-14 after run 4:
+  # dividend yield passed in-sample, weakened out of sample with negative net economics, and outranked the candidates).

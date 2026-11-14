@@ -164,6 +164,91 @@ hypothesised channels: `config/graph.yaml`. Daily cycle: `scripts/daily_news.ps1
   changing (60d corr moved >= 0.25 in 20 sessions, or 3-year extreme), breakdown (60d <= 250d − 0.30),
   clusters (greedy modularity on 250d corr >= 0.5), cross-cluster (60d >= 0.70), worth investigating.
 
+## Phase 6 opportunity research (`imrl alpha`, alpha-v1)
+Code: `python/imrl/alpha/`. Pre-registration: `config/alpha.yaml` (2026-11-14). Report: `storage/reports/alpha/`.
+
+* **Question.** Which groups of instruments did better than their universe, in a period the rule was not
+  fitted to, **after realistic trading costs**? Results describe baskets, not single names.
+* **Universes.**
+  * stocks: NSE main board, series EQ, median traded value >= Rs 10 crore over 60 sessions, >= 55 sessions
+    traded, price >= Rs 20, trades on the entry session;
+  * fno: the same, restricted to names with a single-stock future (Jul 2024 onwards);
+  * sectors: 20 NSE sector/thematic price indices, investable through index funds/ETFs.
+* **Signals.** 11 literature signals, each stated with its source and expected sign: momentum 12-1 and
+  6-1, 1-week and 1-month reversal, low volatility, low beta, 52-week high, MAX, volume shock, Amihud
+  illiquidity, traded-value size proxy. `fut_carry` (minus the annualised basis of the nearest stock
+  future) was registered after the first run but before it was evaluated. A changed definition needs a
+  new id (spec hash).
+* **Timing.** Signal at close t from data up to t; position at close t+1; outcome = sessions (t+1, t+1+h],
+  h = 5 (weekly) or 21 (monthly), non-overlapping. This is tested: the entry-day return never counts.
+* **Evaluation per period.**
+  * Spearman rank IC;
+  * equal-weight quintile returns minus the equal-weight universe;
+  * one-way turnover of the top and bottom quintiles.
+* **Costs** (`alpha/costs.py`; rates checked 2026-11-14). Per side:
+  * delivery STT 0.1%;
+  * stamp duty 0.015% (buy only);
+  * NSE transaction charge 0.00325%;
+  * SEBI fee 0.0001%;
+  * brokerage 0.03% (assumed);
+  * GST 18% on brokerage and charges;
+  * half spread 5 bps (assumed; no quotes loaded);
+  * square-root impact 0.5 x daily vol x sqrt(Rs 5 lakh / median traded value).
+
+  Sector baskets: 0.2% round trip. Cost per rebalance = turnover x round trip.
+* **Long leg.** Top or bottom quintile, chosen by the sign of the in-sample IC, then fixed. Long only.
+* **Split.**
+  * Stocks: 2024-06-30. In-sample is only 18 monthly / 79 weekly periods after the 12-month warm-up.
+  * fno: 2025-06-30.
+  * Sectors: 2022-12-31.
+  * In-sample = outcome known by the split date; out-of-sample = signal after it.
+* **Verdicts.**
+  * validated / weakened / failed / not significant / insufficient data: as in Phase 4, with BH across
+    all tests.
+  * `candidate_oos` (post-hoc tier, added after the first run): not significant in-sample, but the same
+    sign out of sample with BH q < 0.05 across all out-of-sample tests, and positive net excess.
+  * Economic label: out-of-sample mean net excess and its one-sided p.
+  * Deflated Sharpe Ratio (Bailey & Lopez de Prado 2014) over all N tests. Sharpe variance is computed on
+    an annual scale, so weekly and monthly tests can be compared.
+* **Opportunity board.** Today's universe ranked by the mean percentile of the highest-level signals. The
+  top quintile (max 30 names) is **locked** as an equal-weight basket: SHA-256 plus a read-only JSON copy.
+  Entry is at the close of the first session after both the signal date and the creation date (IST).
+  After h sessions it is scored against the universe and Nifty 500, net of turnover cost.
+* **New listings** (`alpha/ipo.py`).
+  * Entry at the listing-day close.
+  * 1m/3m excess vs Nifty 500.
+  * Listing-day close vs open, in terciles fixed on in-sample listings.
+  * Errors clustered by listing month.
+  * Net = minus one round trip of fees and spread.
+
+### Market cap, dividends and total returns (alpha-v2, loader nse_pr v3)
+* **Source.** NSE's daily PR archive `PRddmmyy.zip` (`nse_pr_archive`), 1,239 files, Nov 2021 to Nov 2026.
+* **Market cap.**
+  * `mcapddmmyyyy.csv` gives issue size and market cap per security, daily from 2024-02-01.
+  * The panel uses NSE's figure on file dates; between files, the last value moved by the stock's own price
+    return.
+  * Before a stock's first file, the value is **back-cast** with its own split-adjusted price returns,
+    assuming constant shares. Issuance and buybacks before Feb 2024 are missed, and stocks delisted before
+    then have no market cap.
+* **Corporate actions.**
+  * `bcddmmyyyy.csv` lists actions for about the next two weeks, so every day's sighting is kept.
+  * One dividend per symbol and ex-date: the latest file that lists it wins, and distinct texts in that
+    file are summed (final + special).
+  * Amounts are parsed from free text: "RS 2", "RS 7.50 & 86.50", "DIV-20 SPLDIV-15", "13.5 RS PER SH".
+    Ratios, percentages and dates are excluded.
+  * Missing EX_DT falls back to the record date (T+1 settlement).
+  * 7,895 dividends resolved. Texts with no rupee amount at all (e.g. "INTERIM DIVIDEND") are excluded.
+* **Total returns.**
+  * On an ex-date, r = ln(exp(r_price) + D / P_prev), with P_prev NSE's published previous close.
+  * 7,288 dividends applied; 607 had no traded session on the ex-date (mostly non-main-board or pre-panel
+    dates).
+  * Sector indices and Nifty 500 remain **price** indices.
+* **New signals** (registered before evaluation):
+  * `size_mcap`: minus log market cap;
+  * `div_yield_12m`: the sum over 252 sessions of D / P_prev on each ex-date, which is split-invariant.
+* **Board rule** (added after run 4): a signal drives a board only if its out-of-sample mean net excess
+  is positive.
+
 ## Black-Litterman (Phase 8, core verified now)
 `imrl.portfolio.black_litterman` reproduces Idzorek (2004) and He & Litterman (1999). See
 `docs/research/black_litterman_notes.md` for conventions (canonical Σ+M vs alternative Σ),

@@ -1,5 +1,68 @@
 # Development log
 
+## 2026-11-14 (later): market cap and dividends (user choice)
+
+* **Source:** `nse_pr_archive`, NSE's daily PR zip.
+  * Probed 5 dates, one request each.
+  * Backfilled 1,239 files (2021-11-08 to 2026-11-13; 71 holiday 404s; one retry succeeded) in about
+    85 minutes at 3 s spacing.
+  * 514 MB in storage/raw.
+* **Fetcher:** `{DDMMYY}` URL placeholder plus a Rust test. 10 Rust tests pass.
+* **Migration 013:** market_cap_daily, corporate_action_sightings, alpha_board.market_cap.
+* **Loader `nse_pr`:**
+  * v1 crashed on actions with no ex-date;
+  * v2 handled abbreviations (DV, RGHTS, FVSPLT);
+  * v3 handled amounts without "RS".
+
+  Bulk insert by typed `unnest` lists, because executemany was too slow (more than 10 minutes for 80
+  files; now 2 minutes for all).
+* **Panel:**
+  * `attach_market_cap`, vectorised: anchors plus forward-fill;
+  * `attach_dividends` (total returns);
+  * signals `size_mcap` and `div_yield_12m`;
+  * engine method alpha-v2.
+* **Board:**
+  * positive out-of-sample net required;
+  * the market cap column appears in the report and dashboard;
+  * basket turnover is computed only against baskets of the same method version.
+* **Tests:** `tests/test_nse_pr.py` (4): date formats, purposes including real abbreviations, latest-file
+  resolution and summing, skip without dates, market-cap back-cast/forward, total-return arithmetic.
+
+## 2026-11-14: Phase 6 opportunity research engine
+
+* **User intent:** decision-support numbers that would hold up with real money: net of costs, out of
+  sample, tracked forward. Not advice, not trading.
+* **Built:**
+  * `python/imrl/alpha/` (panel, signals, costs, sharpe, engine, board, ipo, report);
+  * `config/alpha.yaml`;
+  * migration 012 (alpha_signals, runs, results, verdicts, periods, board, baskets, basket outcomes, ipo);
+  * `imrl alpha`;
+  * an Opportunity research panel in the dashboard's Research tab: dropdowns for universe, horizon,
+    verdict and signal; cumulative net chart; quintile bars; board; IPO cohorts; baskets.
+* **Data reused:**
+  * 3.2 M stock returns (corporate-action safe via NSE's published previous close);
+  * 20 sector indices since 2015;
+  * stock futures since Jul 2024;
+  * ipo_listings.
+
+  No new dependency or source.
+* **Costs:** statutory rates checked against broker and NSE summaries on 2026-11-14; brokerage and spread
+  are assumptions in the config.
+* **Process notes:**
+  * run 1 rows deleted (DSR scale bug), report kept;
+  * candidate tier added post hoc and logged in research_log.md;
+  * fut_carry registered before evaluation.
+* **Tests:** `tests/test_alpha.py` (9). They cover:
+  * fees by hand, turnover, PSR, E[max SR] and DSR;
+  * signals by hand and point in time (appending future rows changes nothing);
+  * the entry-day return excluded from outcomes;
+  * eligibility filters and verdict rules;
+  * basket lock, idempotency, entry after creation, scoring, tamper detection;
+  * IPO buckets fixed in-sample.
+
+  **114 tests pass** with warnings as errors.
+* **Runtime:** `imrl alpha` takes about 75 s (38 tests, 2,996 stocks x 1,239 sessions).
+
 ## 2026-11-12 (late): research console in the dashboard
 
 * `python/imrl/console.py`: Indicators and Research tabs added to `storage/reports/dashboard.html` (still one

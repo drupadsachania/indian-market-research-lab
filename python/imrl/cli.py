@@ -72,12 +72,12 @@ def cmd_register_raw(settings, con, log, args) -> int:
 
 
 def cmd_load(settings, con, log, args) -> int:
-    from imrl.loaders import news_rss, nse_cm, nse_constituents, nse_fo, nse_index_close
+    from imrl.loaders import news_rss, nse_cm, nse_constituents, nse_fo, nse_index_close, nse_pr
     rejected_total = 0
     with job_run(settings, con, "load", f"load:{utc_now().isoformat()}", logger=log) as ctx:
         details = []
         for name, loader in (("nse_index_close", nse_index_close), ("nse_cm", nse_cm), ("nse_fo", nse_fo),
-                             ("news_rss", news_rss), ("nse_constituents", nse_constituents)):
+                             ("news_rss", news_rss), ("nse_constituents", nse_constituents), ("nse_pr", nse_pr)):
             results = loader.load_pending(settings, con, ctx.run_id)
             rejected = [r for r in results if r["status"] == "rejected"]
             rejected_total += len(rejected)
@@ -153,6 +153,42 @@ def cmd_patterns(settings, con, log, args) -> int:
     return 0
 
 
+def cmd_alpha(settings, con, log, args) -> int:
+    """Phase 6: evaluate the pre-registered signals net of costs, study new-listing cohorts, build the
+    opportunity boards, lock forward baskets, score baskets whose horizon has ended, write the report."""
+    import time
+    from imrl.alpha import board, engine, ipo, panel, report as areport
+    need = {"returns_daily", "ipo_listings"}
+    have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+    if need - have:
+        print(f"missing Phase 3 tables {sorted(need - have)}: run `imrl analytics` first")
+        return 2
+    with job_run(settings, con, "alpha", f"alpha:{utc_now().isoformat()}", logger=log) as ctx:
+        t0 = time.perf_counter()
+        cfg = engine.Config.load(settings)
+        stocks = panel.load_stocks(con, cfg.raw["benchmark"])
+        data_notes = {**panel.attach_market_cap(con, stocks), **panel.attach_dividends(con, stocks)}
+        panel.attach_futures_basis(con, stocks)
+        panels = {"stocks": stocks, "fno": stocks,   # fno = the stock panel; its signal is defined only for F&O names
+                  "sectors": panel.load_sectors(con, cfg.universes["sectors"].get("exclude", []), cfg.raw["benchmark"])}
+        scored = board.score(con, panels)
+        run_id, out = engine.run(con, cfg, panels)
+        ipo_out = ipo.run(con, run_id, cfg.universes["stocks"]["split_date"], cfg.costs)
+        boards = board.build(con, cfg, run_id, panels, out)
+        locked = board.lock(settings, con, boards)
+        bad = board.verify(settings, con)
+        path = areport.write(settings, con, run_id, cfg, boards, ipo_out, data_notes)
+        counts = con.execute("SELECT status, count(*) FROM alpha_verdicts WHERE run_id = ? GROUP BY 1 ORDER BY 2 DESC",
+                             [run_id]).fetchall()
+        ctx.detail = (f"run {run_id}: {len(out['results'])} tests; " + ", ".join(f"{s} {n}" for s, n in counts) +
+                      f"; boards {len(boards)}; baskets locked {len(locked)}, scored {scored}"
+                      + (f"; TAMPERED baskets {bad}" if bad else ""))
+        print(ctx.detail + f" ({time.perf_counter() - t0:.1f}s)")
+        print(f"data: {data_notes}")
+        print(f"report: {path}")
+    return 0
+
+
 def cmd_news(settings, con, log, args) -> int:
     """Phase 5: load new feed snapshots, extract events (rules + FinBERT), link events to same-session
     moves, snapshot the relationship graph, write the event report. Fetching is done by imrl-fetch."""
@@ -221,7 +257,7 @@ COMMANDS = {"init": cmd_init, "status": cmd_status, "validate": cmd_validate, "e
             "register-raw": cmd_register_raw, "load": cmd_load, "coverage": cmd_coverage,
             "dashboard": cmd_dashboard, "analytics": cmd_analytics, "patterns": cmd_patterns,
             "news": cmd_news, "review-export": cmd_review_export, "review-import": cmd_review_import,
-            "models": cmd_models}
+            "models": cmd_models, "alpha": cmd_alpha}
 
 
 def _compact(settings) -> int:

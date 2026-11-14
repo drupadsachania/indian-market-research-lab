@@ -195,7 +195,58 @@ def collect(con: duckdb.DuckDBPyConnection, dates: list[str], series: dict) -> d
                        "n": links.get((d, iid), (0, None))[0], "ex": links.get((d, iid), (0, None))[1]}
                       for d, iid, lab, kind, r, z in con.execute("""SELECT obs_date, instrument_id, coalesce(symbol, label), kind, ret, z
                          FROM significant_moves ORDER BY obs_date DESC, abs(ret) DESC LIMIT 600""").fetchall()]
+    if _has(con, "alpha_runs") and con.execute("SELECT count(*) FROM alpha_runs").fetchone()[0]:
+        R["alpha"] = _alpha(con)
     return R
+
+
+def _alpha(con) -> dict:
+    """Phase 6: the latest alpha run (verdicts, per-sample evidence, cumulative net path), its boards,
+    new-listing cohorts and the locked-basket record. All numbers are computed in imrl.alpha."""
+    run, as_of, n_tests = con.execute("SELECT run_id, data_as_of, n_tests FROM alpha_runs ORDER BY run_at_utc DESC LIMIT 1").fetchone()
+    split = {u: str(d) for u, d in con.execute("""SELECT universe, max(end_date) FROM alpha_results
+                                                  WHERE run_id = ? AND sample = 'in_sample' GROUP BY 1""", [run]).fetchall()}
+    tests = []
+    for sid, u, h, st, econ, why, dsr, leg in con.execute("""SELECT signal_id, universe, horizon, status, economic, explanation, dsr, leg
+                                                            FROM alpha_verdicts WHERE run_id = ?""", [run]).fetchall():
+        samples = {}
+        for row in con.execute("""SELECT sample, start_date, end_date, n_periods, mean_ic, ic_t, ic_q, net_excess, net_ci_low,
+                                         net_ci_high, net_hit, turnover, cost, ann_net_excess, q_excess, gross_excess
+                                  FROM alpha_results WHERE run_id = ? AND signal_id = ? AND universe = ? AND horizon = ?""",
+                               [run, sid, u, h]).fetchall():
+            samples[row[0]] = {"start": str(row[1]), "end": str(row[2]), "n": row[3], "ic": _r(row[4], 4), "ic_t": _r(row[5], 2),
+                               "q": _r(row[6], 3), "net": _r(row[7], 5), "lo": _r(row[8], 5), "hi": _r(row[9], 5),
+                               "hit": _r(row[10], 3), "to": _r(row[11], 3), "cost": _r(row[12], 5), "ann": _r(row[13], 4),
+                               "qx": [_r(x, 5) for x in (row[14] or [])], "gross": _r(row[15], 5)}
+        k = -1 if leg == "top" else 0
+        path = con.execute("""SELECT exit_date, q_excess, leg_cost FROM alpha_periods
+                              WHERE run_id = ? AND signal_id = ? AND universe = ? AND horizon = ? ORDER BY signal_date""",
+                           [run, sid, u, h]).fetchall()
+        cum, acc = [], 0.0
+        for d, qx, c in path:
+            if qx and qx[k] is not None:
+                acc += qx[k] - (c or 0.0)
+            cum.append([str(d), _r(acc, 5)])
+        tests.append({"sig": sid, "u": u, "h": h, "status": st, "econ": econ, "why": why, "dsr": _r(dsr, 3), "leg": leg,
+                      "s": samples, "cum": cum})
+    boards = {}
+    mcol = "market_cap" if "market_cap" in {r[0] for r in con.execute("DESCRIBE alpha_board").fetchall()} else "NULL"
+    for u, h, lvl, rank, name, comp, pct, mt, dv, rt, used, mc in con.execute(f"""
+            SELECT universe, horizon, evidence_level, rank, name, composite, percentiles, median_turnover, daily_vol,
+                   round_trip_cost, signals_used, {mcol} FROM alpha_board WHERE run_id = ? ORDER BY universe, horizon, rank""", [run]).fetchall():
+        b = boards.setdefault(f"{u}|{h}", {"u": u, "h": h, "level": lvl, "signals": used, "rows": []})
+        b["rows"].append([rank, name, _r(comp, 3), pct, _r(mt, 0), _r(dv, 4), _r(rt, 5), _r(mc, 0)])
+    ipo = [[seg, bk, h, smp, n, nm, _r(m, 4), _r(med, 4), _r(net, 4), _r(lo, 4), _r(hi, 4), _r(hit, 3), _r(p10, 3), _r(p90, 3)]
+           for seg, bk, h, smp, n, nm, m, med, net, lo, hi, hit, p10, p90 in con.execute("""
+            SELECT segment, day1_bucket, horizon, sample, n, n_months, mean_excess, median_excess, net_excess, ci_low, ci_high,
+                   hit_rate, p10, p90 FROM alpha_ipo WHERE run_id = ?""", [run]).fetchall()]
+    baskets = [[str(sd), u, h, lvl, n, _r(exp, 5), str(en) if en else None, str(ex) if ex else None, _r(net, 5)]
+               for sd, u, h, lvl, n, exp, en, ex, net in con.execute("""
+            SELECT b.signal_date, b.universe, b.horizon, b.evidence_level, json_array_length(b.members), b.expected_net_excess,
+                   o.entry_date, o.exit_date, o.net_excess
+            FROM alpha_baskets b LEFT JOIN alpha_basket_outcomes o USING (basket_id) ORDER BY b.signal_date DESC""").fetchall()]
+    return {"run": run, "as_of": str(as_of), "n_tests": n_tests, "split": split, "tests": tests, "boards": boards,
+            "ipo": ipo, "baskets": baskets}
 
 
 CONSOLE_HTML = """
@@ -233,6 +284,32 @@ CONSOLE_HTML = """
 <div id="per-chart" style="height:460px"></div>
 <div class="sub">Return = close on the last session on or before "To" ÷ close on the last session BEFORE "From" − 1, for
 series with both closes. Price indices (no dividends). Descriptive only.</div>
+</section>
+
+<section><h2>Opportunity research (Phase 6): signals net of costs</h2>
+<div class="controls">
+  <label>Universe <select id="al-u"></select></label>
+  <label>Horizon <select id="al-h"></select></label>
+  <label>Verdict <select id="al-v"></select></label>
+  <label>Signal <select id="al-sig"></select></label>
+</div>
+<div id="al-meta" class="sub"></div>
+<div class="tbl" id="al-table"></div>
+<div class="two">
+  <div id="al-cum" style="height:340px"></div>
+  <div id="al-q" style="height:340px"></div>
+</div>
+<div id="al-card" class="sub"></div>
+<h3>Opportunity board</h3>
+<div class="controls"><label>Board <select id="al-board"></select></label></div>
+<div id="al-bnote" class="sub"></div>
+<div class="tbl" id="al-btable"></div>
+<h3>New listings: after the listing day</h3>
+<div class="controls"><label>Segment <select id="al-iseg"></select></label>
+  <label>Horizon <select id="al-ih"><option value="1m">1 month</option><option value="3m">3 months</option></select></label></div>
+<div class="two"><div id="al-ichart" style="height:320px"></div><div class="tbl" id="al-itable"></div></div>
+<h3>Locked forward baskets (paper tracking)</h3>
+<div class="tbl" id="al-basket"></div>
 </section>
 
 <section><h2>Pattern research (Phase 4)</h2>
@@ -518,6 +595,85 @@ function gfDraw() {
 }
 $('gf-kind').onchange = gfDraw;
 
+// ---------------------------------------------------------------- Phase 6 opportunity research
+const AV = {validated_oos: 'Validated out of sample', weakened_oos: 'Weakened out of sample', candidate_oos: 'Candidate (post-hoc tier)',
+  failed_oos: 'Failed out of sample', not_significant: 'Not significant', insufficient_data: 'Insufficient data'};
+function alSetup() {
+  const A = R.alpha; if (!A) { $('al-meta').textContent = 'Run `imrl alpha` to populate this panel.'; return; }
+  fill('al-u', [['', 'All universes']].concat([...new Set(A.tests.map(t => t.u))].map(u => [u, u])));
+  fill('al-h', [['', 'All horizons']].concat([...new Set(A.tests.map(t => t.h))].map(h => [h, h])));
+  fill('al-v', [['', 'All verdicts']].concat(Object.keys(AV).filter(v => A.tests.some(t => t.status === v)).map(v => [v, AV[v]])));
+  fill('al-board', Object.entries(A.boards).map(([k, b]) => [k, `${b.u}, ${b.h} (${AV[b.level]})`]));
+  fill('al-iseg', [...new Set(A.ipo.map(r => r[0]))].map(s => [s, s]));
+  alList(); alBoard(); alIpo(); alBaskets();
+}
+const alKey = t => `${t.sig}|${t.u}|${t.h}`;
+function alList() {
+  const A = R.alpha; const u = $('al-u').value, h = $('al-h').value, v = $('al-v').value;
+  const T = A.tests.filter(t => (!u || t.u === u) && (!h || t.h === h) && (!v || t.status === v))
+    .sort((a, b) => ((b.s.out_of_sample || {}).net ?? -9) - ((a.s.out_of_sample || {}).net ?? -9));
+  fill('al-sig', T.map(t => [alKey(t), `${t.sig}${t.leg === 'bottom' ? ' (bottom quintile)' : ''} · ${t.u} · ${t.h}`]), true);
+  const cnt = {}; A.tests.forEach(t => cnt[t.status] = (cnt[t.status] || 0) + 1);
+  $('al-meta').innerHTML = `Run ${esc(A.run.slice(0, 8))}, data to ${esc(A.as_of)}, ${A.n_tests} tests. ` +
+    Object.entries(cnt).map(([k, n]) => `${AV[k]}: <b>${n}</b>`).join(' · ') +
+    '. Net = long quintile minus the equal-weight universe per period, <b>after trading costs</b>. History of groups, not a forecast for any name.';
+  $('al-table').innerHTML = '<table><thead><tr><th>Signal</th><th>Universe</th><th>Horizon</th><th>Verdict</th><th>IS IC (q)</th><th>OOS IC (t)</th><th>OOS net / period [95% CI]</th><th>OOS annual</th><th>OOS hit</th><th>Turnover</th><th>DSR</th></tr></thead><tbody>' +
+    T.map(t => { const i = t.s.in_sample || {}, o = t.s.out_of_sample || {};
+      return `<tr data-k="${esc(alKey(t))}" style="cursor:pointer"><td>${esc(t.sig)}${t.leg === 'bottom' ? ' (bottom)' : ''}</td><td>${esc(t.u)}</td><td>${esc(t.h)}</td><td>${AV[t.status]}</td>` +
+        `<td>${i.ic ?? '–'} (${i.q ?? '–'})</td><td>${o.ic ?? '–'} (${o.ic_t ?? '–'})</td>` +
+        `<td class="${(o.net ?? 0) >= 0 ? 'up' : 'down'}">${pctf(o.net)} [${pctf(o.lo)}, ${pctf(o.hi)}]</td><td>${pctf(o.ann, 1)}</td>` +
+        `<td>${o.hit === null || o.hit === undefined ? '–' : Math.round(100 * o.hit) + '%'}</td><td>${o.to === null || o.to === undefined ? '–' : Math.round(100 * o.to) + '%'}</td><td>${t.dsr ?? '–'}</td></tr>`; }).join('') + '</tbody></table>';
+  document.querySelectorAll('#al-table tr[data-k]').forEach(r => r.onclick = () => { $('al-sig').value = r.dataset.k; alShow(); });
+  alShow();
+}
+function alShow() {
+  const A = R.alpha; const t = A.tests.find(x => alKey(x) === $('al-sig').value);
+  if (!t) { Plotly.purge('al-cum'); Plotly.purge('al-q'); $('al-card').innerHTML = ''; return; }
+  const sp = A.split[t.u];
+  Plotly.react('al-cum', [{x: t.cum.map(c => c[0]), y: t.cum.map(c => 100 * c[1]), mode: 'lines', name: 'cumulative net excess',
+    hovertemplate: '%{x}: %{y:.2f}%<extra></extra>'}],
+    LAY({title: {text: 'Cumulative net excess of the long quintile (sum of per-period %)', font: {size: 13}}, margin: {l: 60, r: 16, t: 34, b: 40},
+      shapes: sp ? [{type: 'line', x0: sp, x1: sp, yref: 'paper', y0: 0, y1: 1, line: {dash: 'dot', color: C.ink}}] : [],
+      annotations: sp ? [{x: sp, yref: 'paper', y: 1, text: 'in-sample | out-of-sample', showarrow: false, font: {size: 11}}] : []}), CFG);
+  const S = ['in_sample', 'out_of_sample'].filter(k => t.s[k] && t.s[k].qx && t.s[k].qx.length);
+  Plotly.react('al-q', S.map(k => ({type: 'bar', name: k.replace('_', '-'), x: t.s[k].qx.map((_, j) => 'Q' + (j + 1)), y: t.s[k].qx.map(v => v === null ? null : 100 * v)})),
+    LAY({barmode: 'group', hovermode: 'closest', xaxis: {type: 'category', gridcolor: C.grid}, title: {text: 'Mean excess by quintile per period, before costs (%)', font: {size: 13}}, margin: {l: 60, r: 16, t: 34, b: 40}}), CFG);
+  const row = k => { const s = t.s[k]; return s ? `<tr><td>${k.replace(/_/g, '-')}</td><td>${esc(s.start)} → ${esc(s.end)}</td><td>${s.n}</td><td>${s.ic ?? '–'}</td><td>${s.ic_t ?? '–'}</td><td>${pctf(s.gross)}</td><td>${pctf(s.cost)}</td><td>${pctf(s.net)}</td><td>${pctf(s.lo)} … ${pctf(s.hi)}</td><td>${pctf(s.ann, 1)}</td></tr>` : ''; };
+  $('al-card').innerHTML = `<p><b>${esc(t.sig)}</b> · ${esc(t.u)} · ${esc(t.h)} · <i>${AV[t.status]}</i>: ${esc(t.why)}. Economics out of sample: ${esc(t.econ.replace(/_/g, ' '))}. DSR ${t.dsr ?? '–'} (vs the best of ${A.n_tests} tests).</p>` +
+    '<div class="tbl"><table><thead><tr><th>Sample</th><th>Period</th><th>Periods</th><th>IC</th><th>IC t</th><th>Gross excess</th><th>Cost</th><th>Net excess</th><th>95% CI</th><th>Annualised net</th></tr></thead><tbody>' +
+    ['in_sample', 'out_of_sample', 'full'].map(row).join('') + '</tbody></table></div>';
+}
+function alBoard() {
+  const b = (R.alpha.boards || {})[$('al-board').value];
+  if (!b) { $('al-bnote').textContent = 'No signal reached the board evidence levels in this run, so nothing is ranked.'; $('al-btable').innerHTML = ''; return; }
+  $('al-bnote').innerHTML = `Evidence level: <b>${AV[b.level]}</b>. Signals: ${esc(b.signals)}. Composite = mean percentile across them (1 = strongest). ` +
+    'The basket average is what history describes; single names vary far more. Not a recommendation.';
+  $('al-btable').innerHTML = '<table><thead><tr><th>#</th><th>Name</th><th>Composite</th><th>Signal percentiles</th><th>Market cap (Rs cr)</th><th>Median traded value (Rs cr)</th><th>Daily vol</th><th>Round trip</th></tr></thead><tbody>' +
+    b.rows.map(r => { const p = JSON.parse(r[3]); return `<tr><td>${r[0]}</td><td>${esc(r[1])}</td><td>${r[2]}</td><td>${Object.entries(p).map(([k, v]) => esc(k) + ' ' + Math.round(100 * v) + '%').join(', ')}</td>` +
+      `<td>${r[7] === null || r[7] === undefined ? '–' : Math.round(r[7] / 1e7).toLocaleString()}</td>` +
+      `<td>${r[4] === null ? '–' : Math.round(r[4] / 1e7).toLocaleString()}</td><td>${pctf(r[5], 1).replace('+', '')}</td><td>${pctf(r[6]).replace('+', '')}</td></tr>`; }).join('') + '</tbody></table>';
+}
+function alIpo() {
+  const seg = $('al-iseg').value, h = $('al-ih').value; const B = ['all', 'weak', 'middle', 'strong'];
+  const rows = R.alpha.ipo.filter(r => r[0] === seg && r[2] === h);
+  const tr = ['in_sample', 'out_of_sample'].map(s => { const pick = B.map(b => rows.find(r => r[1] === b && r[3] === s));
+    return {type: 'bar', name: s.replace('_', '-'), x: B, y: pick.map(r => r && r[6] !== null ? 100 * r[6] : null),
+      error_y: {type: 'data', symmetric: false, array: pick.map(r => r && r[10] !== null ? 100 * (r[10] - r[6]) : null), arrayminus: pick.map(r => r && r[9] !== null ? 100 * (r[6] - r[9]) : null)}}; });
+  Plotly.react('al-ichart', tr, LAY({barmode: 'group', hovermode: 'closest', xaxis: {type: 'category', gridcolor: C.grid},
+    title: {text: 'Mean excess vs Nifty 500 after the listing-day close (%), 95% CI', font: {size: 13}}, margin: {l: 60, r: 16, t: 34, b: 40}}), CFG);
+  $('al-itable').innerHTML = '<table><thead><tr><th>Bucket</th><th>Sample</th><th>n (months)</th><th>Mean</th><th>Median</th><th>Net</th><th>Hit</th><th>10th / 90th</th></tr></thead><tbody>' +
+    rows.sort((a, b) => a[3].localeCompare(b[3]) || B.indexOf(a[1]) - B.indexOf(b[1])).map(r => `<tr><td>${esc(r[1])}</td><td>${esc(r[3])}</td><td>${r[4]} (${r[5]})</td><td>${pctf(r[6])}</td><td>${pctf(r[7])}</td><td>${pctf(r[8])}</td>` +
+      `<td>${r[11] === null ? '–' : Math.round(100 * r[11]) + '%'}</td><td>${pctf(r[12], 0)} / ${pctf(r[13], 0)}</td></tr>`).join('') + '</tbody></table>';
+}
+function alBaskets() {
+  const B = R.alpha.baskets;
+  $('al-basket').innerHTML = B.length ? '<table><thead><tr><th>Signal date</th><th>Universe</th><th>Horizon</th><th>Evidence</th><th>Names</th><th>Expected net</th><th>Entry</th><th>Exit</th><th>Realised net</th></tr></thead><tbody>' +
+    B.map(b => `<tr><td>${esc(b[0])}</td><td>${esc(b[1])}</td><td>${esc(b[2])}</td><td>${AV[b[3]] || esc(b[3])}</td><td>${b[4]}</td><td>${pctf(b[5])}</td><td>${esc(b[6] || 'pending')}</td><td>${esc(b[7] || '')}</td><td>${b[8] === null ? '' : pctf(b[8])}</td></tr>`).join('') +
+    '</tbody></table>' : '<p class="sub">No baskets locked yet.</p>';
+}
+['al-u', 'al-h', 'al-v'].forEach(i => $(i).onchange = alList); $('al-sig').onchange = alShow;
+$('al-board').onchange = alBoard; $('al-iseg').onchange = alIpo; $('al-ih').onchange = alIpo;
+
 let resInit = false;
-function drawAll() { if (!resInit) { patSetup(); evSetup(); gfSetup(); resInit = true; } drawPeriod(); drawRot(); drawCM(); if (R.patterns) patShow(); }
+function drawAll() { if (!resInit) { patSetup(); evSetup(); gfSetup(); alSetup(); resInit = true; } drawPeriod(); drawRot(); drawCM(); if (R.patterns) patShow(); if (R.alpha) { alShow(); alIpo(); } }
 """

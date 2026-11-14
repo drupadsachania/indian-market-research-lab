@@ -7,7 +7,7 @@ holistic. Each item below was probed with a real request unless marked otherwise
 |---|---|---|---|---|
 | 1 | Index closes (34 instruments: broad, sector, thematic, G-Sec, VIX) | NSE `ind_close_all` | 1,235 files, 18 MB | ✅ done, 5 years, 41,327 bars |
 | 2 | Stocks + ETFs + SGBs: OHLC, volume, value, trades | NSE bhavcopy: legacy ≤ 5 Jul 2024, UDiFF ≥ 5 Jul 2024 | ~1,240 files, ~150 MB zipped | ✅ done: 3.22 M bars, 5 years, cross-format check identical (2,625 securities) |
-| 3 | Corporate actions (splits, bonuses) | Derived from bhavcopy: previous close as published vs the stored close | no extra requests | to build after #2. Dividends need a source (open) |
+| 3 | Corporate actions (splits, bonuses, dividends) | Splits/bonuses: NSE's published previous close. Dividends and all actions: NSE PR archive `bc` file | 1,239 PR files (2026-11-14) | ✅ dividends loaded (7,895) and used for total returns |
 | 4 | Delivery % per security | NSE `MTO_DDMMYYYY.DAT` | ~1,235 files, ~60 min | automatable. Fetch after #2 |
 | 5 | Mutual-fund NAV history (all schemes) | AMFI `DownloadNAVHistoryReport_Po.aspx` (date range) | ~1 GB text for 5 years, ~60 monthly requests | automatable. Needs a range fetcher |
 | 6 | Indian factors (MKT, SMB, HML, WML) | IIM Ahmedabad CSVs (release 2025-12) | 3 small files | automatable, stored by vintage |

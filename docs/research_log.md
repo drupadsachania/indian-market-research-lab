@@ -3,6 +3,71 @@
 Findings are recorded here: observed facts, statistical relationships (with window and sample
 size), hypotheses, and whether they were validated out of sample.
 
+## 2026-11-14 (later): market cap, dividends and total returns (alpha-v2, run be476569)
+
+**Type:** data addition and re-run of the pre-registered signals; 2 new signals registered before evaluation.
+
+* **Data:** NSE PR archive, 1,239 daily files.
+  * Market cap daily from 2024-02-01 (back-cast before).
+  * 7,895 dividends; 7,288 applied as total returns.
+* **Total returns changed little:** the same 4 candidates as alpha-v1 remain, and `low_vol` weekly joins
+  them. Dividends add roughly the same yield to most stocks, so ranks barely move.
+* **`div_yield_12m` weekly** is the **first signal in the project to pass the pre-registered in-sample
+  test** (IC +0.040, BH q 0.001, 79 periods). Out of sample it **weakened**: IC +0.014, t 1.39, net
+  -0.02% a week, Q1..Q5 flat. A real in-sample effect that did not persist after mid-2024; a high-yield
+  (PSU, energy) tilt that had its best run before the split is one possible reason. It is not tradable on
+  this evidence.
+* **`size_mcap` weekly** is a candidate: larger companies beat smaller ones out of sample (IC -0.044,
+  t -2.74), net +0.01% a week. It agrees with the traded-value proxy. Out of sample, large caps led while
+  small caps corrected (late 2024 to 2025): this is one regime, not a law.
+* **Process:**
+  * run 4 locked a stocks/weekly basket from the weakened dividend-yield board (expected net -0.02%);
+  * that basket stays locked and will be scored;
+  * the board rule now requires positive out-of-sample net economics, and run 5's board is the
+    6-candidate composite (large, liquid, low-volatility stocks near their highs).
+* **Still none validated.** DSR is about 0 for all 42 tests. The forward baskets (entry at the
+  16 Nov close) are the next real evidence.
+
+## 2026-11-14: Phase 6 opportunity research (alpha-v1, data to 2026-11-12)
+
+**Type:** pre-registered signal research net of costs, and new-listing cohorts.
+
+* **Run 1 (pre-registered rules), 36 tests: none passed.** Every test was `not_significant` in-sample.
+  The stock in-sample window is too short to pass BH across 36 tests: 18 monthly / 79 weekly periods.
+  Report kept at `storage/reports/alpha/alpha_2026-11-12_run1_prehoc.md`. Its database rows were deleted
+  because the run's DSR mixed weekly and monthly Sharpe scales (bug, fixed).
+* **Post-hoc decision, recorded here:** a `candidate_oos` tier was added after seeing run 1. Out of sample,
+  several stock signals kept their in-sample sign with t of about 2.5-3. The tier requires BH q < 0.05
+  across all out-of-sample tests plus positive net excess. It changes no split date or definition, and its
+  baskets count as evidence only once tracked forward.
+* **Run 3** (61f3f3c3, 38 tests incl. `fut_carry`): 4 candidates, all stocks/weekly:
+  * 52-week high;
+  * 12-1 momentum;
+  * liquidity (bottom quintile of illiquidity);
+  * larger size (bottom quintile of the size proxy).
+
+  Their OOS ICs are +0.03 to +0.04. But net excess after costs is only +0.02% to +0.05% a week, and every
+  95% CI includes zero. DSR is about 0 for all 38: nothing is distinguishable from the best of 38 lucky draws.
+* **Costs decide.**
+  * Short-term reversal (1-week) has 80% turnover; it loses -0.42% a week net out of sample.
+  * Volume shock: -0.29% a week net.
+  * fut_carry: 76% turnover, -0.23% a week net.
+
+  The monthly momentum and 52-week-high tests look better on paper (+0.35% / +0.45% a month net OOS),
+  but have only 18 in-sample periods.
+* **New listings (strongest results):**
+  * **SME listings with a weak day 1** (close < open): 1-month excess -5.2% in-sample (median -8.1%) and
+    -15.0% out of sample (median -17.8%; CI -21% to -9%; only 22% beat Nifty 500). Consistent in sign,
+    in mean and in median.
+  * **Main-board listings with a strong day 1** (close >= open + 2.4%): 1-month mean excess +17.9%
+    in-sample and +5.1% out of sample (CI +1.7% to +8.5%). But the median is only about +1.2% and the
+    hit rate 54%: a few large winners drive the mean.
+* **First forward basket** locked 2026-11-14: stocks/weekly candidate, 30 names, entry at the 16 Nov close.
+* **Limitations:**
+  * one market cycle of stock data;
+  * price returns only (no dividends), no market cap or fundamentals, assumed spreads;
+  * IPO results lack the issue price, subscription data and anchor lock-ins.
+
 ## 2026-11-12: first event-intelligence run and first Claude review (Phase 5)
 
 **Type:** system validation, not a market finding.

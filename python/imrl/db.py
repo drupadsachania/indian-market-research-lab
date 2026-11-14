@@ -20,6 +20,8 @@ MIGRATIONS = [
     (9, "migrations/009_index_constituents.sql"),
     (10, "migrations/010_review_queue.sql"),
     (11, "migrations/011_graph_findings.sql"),
+    (12, "migrations/012_alpha.sql"),
+    (13, "migrations/013_mcap_corporate_actions.sql"),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
