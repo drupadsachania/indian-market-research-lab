@@ -1,5 +1,32 @@
 # Development log
 
+## 2026-11-17: Phase 6 closed
+
+* **Delivered** (commit 5426bcf):
+  * `imrl alpha`: 42 pre-registered tests over stocks, F&O names and sector indices, net of Indian
+    delivery costs, with in-sample / out-of-sample verdicts, BH and Deflated Sharpe;
+  * opportunity boards and locked forward baskets;
+  * new-listing cohorts;
+  * market cap and dividends from the NSE PR archive (total returns);
+  * the dashboard's Opportunity research panel.
+* **Outcome:** no signal validated.
+  * Dividend yield passed in-sample and weakened out of sample.
+  * 6 post-hoc candidates (large, liquid, low-volatility stocks near their highs) at about +0.03% a week
+    net, with CIs including zero.
+  * Clearest result: SME listings with a weak day 1 lagged Nifty 500 by about 15% over a month out of
+    sample.
+* **Tests:** 118 Python and 10 Rust, all passing.
+* **Carried forward to Phase 7:**
+  * the 2 baskets locked 2026-11-14 (signal date 12 Nov) enter at the 16 Nov close; they can be scored
+    once data through 23 Nov is fetched and `imrl alpha` re-runs;
+  * a weekly fetch, `imrl alpha`, score cycle (a scheduled task, after approval);
+  * IPO issue price, subscription and anchor data;
+  * fundamentals (XBRL);
+  * Nifty 500 total-return index;
+  * stock options (implied volatility);
+  * the official holiday calendar.
+* **Data freshness at close:** prices to 2026-11-12. The fetch for 13–17 Nov has not been run.
+
 ## 2026-11-14 (later): market cap and dividends (user choice)
 
 * **Source:** `nse_pr_archive`, NSE's daily PR zip.
