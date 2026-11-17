@@ -81,6 +81,14 @@ def test_feed_loads_once_across_snapshots(settings, con):
     assert news_rss.load_pending(settings, con) == []                       # ledger: nothing pending
 
 
+def test_empty_feed_loads_with_zero_rows(settings, con):
+    """A feed published with no items (seen 2026-11-17) is a valid snapshot, not an error."""
+    _raw(settings, con, "mint_markets", b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>',
+         datetime(2026, 11, 17, 6, 0))
+    r = news_rss.load_pending(settings, con)
+    assert r[0]["status"] == "loaded" and r[0]["rows_inserted"] == 0
+
+
 def test_bad_xml_is_rejected_not_crashing(settings, con):
     _raw(settings, con, "bs_markets", b"<rss><channel><item><title>x</title>", datetime(2026, 11, 12, 6, 0))
     assert news_rss.load_pending(settings, con)[0]["status"] == "rejected"

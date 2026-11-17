@@ -95,7 +95,8 @@ def load_file(settings: Settings, con: duckdb.DuckDBPyConnection, file_id: str, 
     con.execute("BEGIN")
     try:
         before = con.execute("SELECT count(*) FROM news_items").fetchone()[0]
-        con.executemany("INSERT OR IGNORE INTO news_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        if rows:                                           # a feed can be published with no items
+            con.executemany("INSERT OR IGNORE INTO news_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         new = con.execute("SELECT count(*) FROM news_items").fetchone()[0] - before
         counts = {"rows_in_file": len(items), "rows_mapped": len(rows), "rows_inserted": new,
                   "rows_existing": len(rows) - new}
