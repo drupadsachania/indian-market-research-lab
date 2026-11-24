@@ -1,6 +1,19 @@
 # Development log
 
-## 2026-11-17: Phase 6 closed
+## 2026-11-24: fetcher range mode, AMFI NAV history, fund NAV study
+
+* **`imrl-fetch range --source S --from --to --chunk-days N`:** for sources with
+  `{FROM_DD-MON-YYYY}`/`{TO_DD-MON-YYYY}` URL templates. It runs newest chunk first; the manifest
+  target_date is the chunk end, and chunks already archived are skipped. Rust tests: 11 (range chunking,
+  range URL).
+* **AMFI NAV history:** 18 May to 23 Nov 2026, 24 files, 148 MB (all schemes). Monthly requests failed
+  (dropped connections); weekly ones work.
+* **Index closes** fetched to 23 Nov.
+* **`research/2026-11-24_fund_nav_study/`:** reads the 7 held schemes plus their Direct twins straight
+  from the raw files. No loader or table yet; a NAV loader is the natural next step if fund research
+  continues.
+
+
 
 * **Delivered** (commit 5426bcf):
   * `imrl alpha`: 42 pre-registered tests over stocks, F&O names and sector indices, net of Indian

@@ -88,7 +88,12 @@ sources:
     automatable: true
     status: automatable
     last_checked: 2026-11-08
-    limitations: Large (about 30 MB for 5 weeks, all schemes). Range requests, so it needs a range fetcher, not the daily one.
+    last_fetch_note: >-
+      2026-11-24: `imrl-fetch range --chunk-days 7` works (about 6 MB per week, all schemes). 31-day requests
+      (about 25 MB) mostly failed with dropped connections; keep chunks at 7 days.
+    limitations: >-
+      All schemes, semicolon-separated, with category and fund-house header lines. Format: Scheme Code;
+      NAV Name; Plan; Option; ISINs; Net Asset Value; Date (dd-Mon-yyyy). Range requests (imrl-fetch range).
 
   - id: iima_factors
     name: IIM Ahmedabad Indian Fama-French and momentum factors

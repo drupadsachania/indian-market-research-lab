@@ -3,7 +3,27 @@
 Findings are recorded here: observed facts, statistical relationships (with window and sample
 size), hypotheses, and whether they were validated out of sample.
 
-## 2026-11-14 (later): market cap, dividends and total returns (alpha-v2, run be476569)
+## 2026-11-24: why the user's fund NAVs moved against the market (research/2026-11-24_fund_nav_study/)
+
+**Type:** descriptive study of 7 held schemes; AMFI NAV history 18 May to 23 Nov 2026 (129 sessions).
+
+* **Timing:** each NAV dated d reflects the market close of d. Same-session correlation with the matching
+  index is 0.80-0.98; previous-session correlation is 0.02-0.08.
+* **The app is one day late.** Comparing the portfolio with Nifty 50 on the same session, the signs
+  disagreed on 1 of 10 sessions since 9 Nov (16 Nov: Nifty +0.58%, small caps -0.94%). Comparing the
+  NAV change an app shows (session d-1) with Nifty 50 on the day it is viewed, they disagreed on 6 of 9.
+  The app's "Today's G/L" on 24 Nov (Bandhan -2,966 on 2.84 lakh, about -1.04%) matches the 23 Nov NAV
+  change (-1.03%).
+* **The funds do not track Nifty 50:**
+  * small cap: R² 0.41 vs Nifty 50, 0.89 vs Smallcap 250;
+  * energy: 0.24 vs Nifty 50, 0.85 vs Nifty Energy;
+  * defence: 0.19 vs Nifty 50.
+
+  Each moved opposite to Nifty 50 on 20-34% of sessions.
+* **Regular vs Direct:** over the sample the Regular plans returned 0.6-1.6% a year less than the Direct
+  plans of the same schemes (the expense-ratio gap).
+
+ (alpha-v2, run be476569)
 
 **Type:** data addition and re-run of the pre-registered signals; 2 new signals registered before evaluation.
 

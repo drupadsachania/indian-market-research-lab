@@ -45,6 +45,22 @@ enum Cmd {
         #[arg(long)]
         allow_weekend: bool,
     },
+    /// Fetch a date-RANGE source (e.g. AMFI NAV history) in chunks, newest chunk first.
+    /// Each chunk is one request; its manifest target_date is the chunk's last day.
+    Range {
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        /// Calendar days per request
+        #[arg(long, default_value_t = 31)]
+        chunk_days: i64,
+        /// Fetch a chunk again even if its end date was already archived
+        #[arg(long)]
+        force: bool,
+    },
     /// Fetch the CURRENT content of feed-like sources (no per-date URL), e.g. --group news.
     /// Each run archives the bytes once; identical content is recorded as a duplicate, not stored again.
     Snapshot {
@@ -64,6 +80,18 @@ pub fn candidate_dates(from: NaiveDate, to: NaiveDate, holidays: &[NaiveDate], a
         .take_while(|d| *d <= to)
         .filter(|d| (allow_weekend || !matches!(d.weekday(), Weekday::Sat | Weekday::Sun)) && !holidays.contains(d))
         .collect()
+}
+
+/// [from, to] split into consecutive inclusive chunks of at most `days` calendar days.
+pub fn range_chunks(from: NaiveDate, to: NaiveDate, days: i64) -> Vec<(NaiveDate, NaiveDate)> {
+    let mut out = Vec::new();
+    let mut a = from;
+    while a <= to {
+        let b = (a + chrono::Duration::days(days - 1)).min(to);
+        out.push((a, b));
+        a = b + chrono::Duration::days(1);
+    }
+    out
 }
 
 /// Trips after `limit` consecutive attempts that produced no file. Any archived file resets it.
@@ -136,6 +164,31 @@ fn run(cli: Cli) -> Result<bool> {
             tracing::info!(skipped_already_archived = skipped, failures, "fetch run finished");
             Ok(failures == 0)
         }
+        Cmd::Range { source, from, to, chunk_days, force } => {
+            let source = config::Source::load(&cli.root, &source)?;
+            anyhow::ensure!(source.is_range_template(), "source {} has no date-range URL template", source.id);
+            anyhow::ensure!(from <= to && chunk_days >= 1, "need --from <= --to and --chunk-days >= 1");
+            anyhow::ensure!(to <= settings.today_ist(), "cannot fetch beyond today");
+            let chunks = range_chunks(from, to, chunk_days);
+            tracing::info!(source = %source.id, from = %from, to = %to, chunks = chunks.len(), "range fetch run");
+            let mut manifest = archive::Manifest::open(&settings)?;
+            let mut client = fetch::PoliteClient::new(&settings)?;
+            let mut failures = 0usize;
+            for (a, b) in chunks.into_iter().rev() {
+                if !force && manifest.has_archived(&source.id, b) {
+                    continue;
+                }
+                let url = source.url_for_range(a, b);
+                let outcome = client.get(&url);
+                let ev = archive::record(&settings, &mut manifest, &source, b, &url, outcome, Utc::now())
+                    .with_context(|| format!("recording {url}"))?;
+                if ev.outcome != "archived" && ev.outcome != "duplicate_content" {
+                    failures += 1;
+                }
+            }
+            tracing::info!(failures, "range fetch run finished");
+            Ok(failures == 0)
+        }
         Cmd::Snapshot { source, group } => {
             let mut sources = Vec::new();
             for id in &source {
@@ -195,6 +248,13 @@ mod tests {
         assert_eq!(got, vec![d("2026-11-06"), d("2026-11-09")]);
         let special = candidate_dates(d("2026-11-08"), d("2026-11-08"), &[], true); // Muhurat on a Sunday
         assert_eq!(special, vec![d("2026-11-08")]);
+    }
+
+    #[test]
+    fn range_chunks_cover_without_gaps_or_overlap() {
+        let c = range_chunks(d("2026-05-25"), d("2026-07-10"), 31);
+        assert_eq!(c, vec![(d("2026-05-25"), d("2026-06-24")), (d("2026-06-25"), d("2026-07-10"))]);
+        assert_eq!(range_chunks(d("2026-01-01"), d("2026-01-01"), 31), vec![(d("2026-01-01"), d("2026-01-01"))]);
     }
 
     #[test]

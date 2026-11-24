@@ -129,6 +129,17 @@ impl Source {
             .replace("{DD}", &d.format("%d").to_string())
     }
 
+    /// URL for a date-range source ({FROM_DD-MON-YYYY} / {TO_DD-MON-YYYY}, e.g. 25-May-2026).
+    pub fn url_for_range(&self, from: NaiveDate, to: NaiveDate) -> String {
+        self.url
+            .replace("{FROM_DD-MON-YYYY}", &from.format("%d-%b-%Y").to_string())
+            .replace("{TO_DD-MON-YYYY}", &to.format("%d-%b-%Y").to_string())
+    }
+
+    pub fn is_range_template(&self) -> bool {
+        self.url.contains("{FROM_DD-MON-YYYY}") && self.url.contains("{TO_DD-MON-YYYY}")
+    }
+
     /// Clip a requested range to the dates this source's URL template covers.
     pub fn clip(&self, from: NaiveDate, to: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
         let f = self.valid_from.map_or(from, |v| from.max(v));
@@ -157,6 +168,10 @@ mod tests {
         assert_eq!(legacy.url_for(d2), "https://h/EQUITIES/2021/NOV/cm08NOV2021bhav.csv.zip");
         let pr = Source { url: "https://h/pr/PR{DDMMYY}.zip".into(), ..legacy };
         assert_eq!(pr.url_for(d2), "https://h/pr/PR081121.zip");
+        let rng = Source { url: "https://h/r.aspx?frmdt={FROM_DD-MON-YYYY}&todt={TO_DD-MON-YYYY}".into(), ..pr.clone() };
+        assert!(rng.is_range_template() && !rng.is_daily_template());
+        assert_eq!(rng.url_for_range(d2, NaiveDate::from_ymd_opt(2021, 12, 8).unwrap()),
+                   "https://h/r.aspx?frmdt=08-Nov-2021&todt=08-Dec-2021");
         assert!(pr.is_daily_template());
     }
 
