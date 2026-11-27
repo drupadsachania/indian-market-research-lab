@@ -3,6 +3,32 @@
 Findings are recorded here: observed facts, statistical relationships (with window and sample
 size), hypotheses, and whether they were validated out of sample.
 
+## 2026-11-27: week review, first scored baskets, low-risk categories (research/2026-11-27_week_and_low_risk/)
+
+**Type:** descriptive.
+
+* **Week 20 to 27 Nov (4 sessions; 24 Nov holiday):**
+  * Nifty 50 -0.75%, Smallcap 250 +0.25%;
+  * IT +4.6%; PSU Bank -3.9%, Media -4.6%;
+  * breadth recovered from 653/1,736 (Mon) to 1,417/973 (Fri).
+* **First 3 forward baskets scored**, net excess vs universe:
+  * candidates +0.65% and +1.81%;
+  * dividend-yield basket -0.53%.
+
+  Three weekly outcomes are anecdotes. The report's "inside CI" column compares one week with the CI of
+  the *mean*, which is the wrong yardstick; a per-period range should replace it.
+* **Asset classes 2015-2026** (NSE total-return G-Sec and overnight indices; equity price indices):
+  * overnight 5.4% a year with no losing year;
+  * G-Sec 4-8 yr 7.4%, max drawdown -3.3%, no losing 1-year window;
+  * Nifty 50 11.2% (price), max drawdown -38%, 17% of 1-year windows negative;
+  * 80/20 G-Sec/Nifty 50 mix: 8.5%, volatility 4.2%, worst year -0.8%.
+* **AMFI Direct-Growth categories, 6 months:**
+  * money market, ultra short and low duration: 6.6-7.2% annualised with worst days under -0.1%;
+  * gilt 6.6% but a -2.5% drawdown;
+  * gold ETFs fell about 20% since May (GOLDBEES 129.7 to 103.8).
+* **User portfolio:** about 91% equity funds; volatility 9.2% and max drawdown -8.2% since May; +4.8%
+  over the period.
+
 ## 2026-11-24: why the user's fund NAVs moved against the market (research/2026-11-24_fund_nav_study/)
 
 **Type:** descriptive study of 7 held schemes; AMFI NAV history 18 May to 23 Nov 2026 (129 sessions).
