@@ -3,6 +3,30 @@
 Findings are recorded here: observed facts, statistical relationships (with window and sample
 size), hypotheses, and whether they were validated out of sample.
 
+## 2026-12-06: week of 30 Nov - 4 Dec, and market moves around scheduled events (research/2026-12-06_week_and_event_calendar/)
+
+**Type:** descriptive event study, Nov 2015 - 27 Nov 2026; event dates with sources in `event_dates/`.
+
+* **Week:** Nifty 50 +0.36% (+2.12% on 30 Nov, then two down days); India VIX 16.55 -> 15.06; G-Sec indices
+  -0.2% to -0.3%. The user's portfolio was +0.86% (HDFC Defence +4.36%).
+* **RBI, 4 Dec 2026:** repo rate +50 bp to 6.00%, vote 5-1 (RBI prid 64116). On the session: Nifty +0.20%,
+  Nifty Bank +1.33%, 10Y G-Sec -0.04%, VIX -1.6%.
+* **Event sessions:** tested FOMC (87), US CPI (132), India CPI (91), RBI rate changes (23: 9 hikes, 14 cuts) and
+  Nifty monthly expiry (29) against all other sessions, on 7 markets. p-values come from 20,000 random draws; BH is
+  applied within each measure (49 tests each).
+  * The only q < 0.10 results are the 10Y G-Sec index on RBI change days: moves 2.45x usual size (hikes 3.1x, average
+    -0.39%, up 2 of 9).
+  * Shares: no event type has bigger-than-usual moves or a reliable direction.
+  * VIX median change on event sessions is negative (FOMC -1.2% vs -0.3% on all sessions), but not significant.
+* **Hiking cycles:** in 2018 and 2022-23, Nifty 50 rose during both cycles and small caps lagged. The six months
+  after went opposite ways (-17% vs +23%). Bond indices were positive over both cycles.
+* **Gaps:**
+  * RBI holds are not covered (no dated list found).
+  * Budget days are not covered (weekend Budget sessions are missing from the index files).
+  * India CPI dates follow the rule of a release on the 12th; months where the 12th was not a session are left out.
+* **Calendar to 26 Feb 2027:** saved in `event_dates/upcoming_calendar.csv`. Sources: MoSPI ARC 2026-27, BLS,
+  Federal Reserve, RBI, and the NSE F&O contract list.
+
 ## 2026-11-27: week review, first scored baskets, low-risk categories (research/2026-11-27_week_and_low_risk/)
 
 **Type:** descriptive.

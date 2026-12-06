@@ -1,0 +1,29 @@
+bis_effective_date,bankbazaar_date,repo_after_pct,change_bp,kind,source
+2015-01-15,2015-01-15,7.75,-25,unscheduled,BIS WS_CBPOL D.IN (stats.bis.org) + bankbazaar.com repo history
+2015-03-04,2015-03-04,7.50,-25,unscheduled,BIS + bankbazaar
+2015-06-02,2015-06-02,7.25,-25,scheduled,BIS + bankbazaar
+2015-09-29,2015-09-29,6.75,-50,scheduled,BIS + bankbazaar
+2016-04-05,2016-04-05,6.50,-25,scheduled,BIS + bankbazaar
+2016-10-04,2016-10-04,6.25,-25,scheduled,BIS + bankbazaar
+2017-08-02,2017-08-02,6.00,-25,scheduled,BIS + bankbazaar
+2018-06-06,2018-06-06,6.25,25,scheduled,BIS + bankbazaar
+2018-08-01,2018-08-01,6.50,25,scheduled,BIS + bankbazaar
+2019-02-08,2019-02-07,6.25,-25,scheduled,BIS + bankbazaar
+2019-04-04,2019-04-04,6.00,-25,scheduled,BIS + bankbazaar
+2019-06-07,2019-06-06,5.75,-25,scheduled,BIS + bankbazaar
+2019-08-08,2019-08-07,5.40,-35,scheduled,BIS + bankbazaar
+2019-10-05,,5.15,-25,scheduled,BIS only (bankbazaar row missing; BIS date is a Saturday)
+2020-03-27,2020-03-27,4.40,-75,unscheduled,BIS + bankbazaar
+2020-05-22,2020-05-22,4.00,-40,unscheduled,BIS + bankbazaar
+2022-05-04,2022-05,4.40,40,unscheduled,BIS + bankbazaar (month only)
+2022-06-08,2022-06-08,4.90,50,scheduled,BIS + bankbazaar
+2022-08-05,2022-08-05,5.40,50,scheduled,BIS + bankbazaar
+2022-09-30,2022-09-30,5.90,50,scheduled,BIS + bankbazaar
+2022-12-07,2022-12-07,6.25,35,scheduled,BIS + bankbazaar
+2023-02-08,2023-02-08,6.50,25,scheduled,BIS + bankbazaar
+2025-02-07,2025-02-07,6.25,-25,scheduled,BIS + bankbazaar
+2025-04-09,2025-04-09,6.00,-25,scheduled,BIS + bankbazaar
+2025-06-06,2025-06-06,5.50,-50,scheduled,BIS + bankbazaar
+2025-12-05,2025-12-05,5.25,-25,scheduled,BIS + bankbazaar
+2026-10-07,2026-10-07,5.50,25,scheduled,BIS + bankbazaar
+2026-12-04,,6.00,50,scheduled,RBI press release prid=64116 (MPC resolution 2-4 Dec 2026); after BIS series end

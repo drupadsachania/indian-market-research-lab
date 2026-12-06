@@ -1,0 +1,22 @@
+date,event,reaction_session,status,source
+2026-12-08,Nifty weekly expiry (Tuesday),2026-12-08,scheduled,NSE F&O bhavcopy contract expiries
+2026-12-09,US FOMC decision (Dec 8-9 meeting; 14:00 ET = 00:30 IST 10 Dec),2026-12-10,scheduled,federalreserve.gov fomccalendars
+2026-12-10,US CPI for Nov 2026 (08:30 ET = 19:00 IST),2026-12-11,scheduled,bls.gov CPI release schedule
+2026-12-12,India CPI for Nov 2026 (12th is a Saturday; April 2026's Sunday 12th slipped to the 13th),2026-12-14,scheduled (date may slip),MoSPI Advance Release Calendar 2026-27
+2026-12-15,Nifty weekly expiry (Tuesday),2026-12-15,scheduled,NSE F&O bhavcopy
+2026-12-22,Nifty weekly expiry (Tuesday),2026-12-22,scheduled,NSE F&O bhavcopy
+2026-12-25,NSE holiday (Christmas),,scheduled,NSE 2026 holiday list (secondary sources)
+2026-12-28,India IIP for Nov 2026,2026-12-29,scheduled,MoSPI ARC 2026-27
+2026-12-29,Nifty monthly expiry (December series),2026-12-29,scheduled,NSE F&O bhavcopy
+2027-01-07,India First Advance Estimates of GDP FY2026-27,2027-01-08,scheduled,MoSPI ARC 2026-27
+2027-01-12,India CPI for Dec 2026,2027-01-13,scheduled,MoSPI ARC 2026-27
+2027-01-13,US CPI for Dec 2026,2027-01-14,scheduled,bls.gov CPI release schedule
+2027-01-25,Nifty monthly expiry (January series; Monday because 26 Jan is a holiday),2027-01-25,scheduled,NSE F&O bhavcopy
+2027-01-27,US FOMC decision (Jan 26-27 meeting),2027-01-28,tentative,federalreserve.gov press release 2026-11-12
+2027-01-28,India IIP for Dec 2026,2027-01-29,scheduled,MoSPI ARC 2026-27
+2027-02-01,Union Budget FY2027-28 (1 Feb by convention since 2017; not yet notified),2027-02-01,expected,convention (indiabudget.gov.in history)
+2027-02-05,RBI MPC decision (Feb 3-5 meeting),2027-02-05,scheduled,RBI press release prid=62422 (FY27 MPC schedule)
+2027-02-11,US CPI for Jan 2027,2027-02-12,scheduled,bls.gov CPI release schedule
+2027-02-12,India CPI for Jan 2027,2027-02-15,scheduled,MoSPI ARC 2026-27
+2027-02-23,Nifty monthly expiry (February series),2027-02-23,scheduled,NSE F&O bhavcopy
+2027-02-26,India GDP Q3 FY27 + Second Advance Estimates,2027-03-01,scheduled,MoSPI ARC 2026-27
