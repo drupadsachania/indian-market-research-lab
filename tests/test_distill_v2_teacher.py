@@ -158,3 +158,24 @@ def test_qualify_and_distill_replay_roundtrip(tmp_path):
     exported_ids = {r[0] for r in con.execute(f"SELECT item_id FROM read_parquet('{pq.as_posix()}')").fetchall()}
     assert exported_ids.issubset({f"u_{i}" for i in range(6)})
     assert "v_0" not in exported_ids
+
+
+def test_load_env_file_precedence_quotes_and_comments(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text(
+        "\ufeff# comment\n\nGEMINI_API_KEY='file-key'\nexport OTHER_VAR=\"two words\"\nALREADY=from-file\n"
+        "EMPTY=\nnot a pair\nBAD-NAME=x\n",
+        encoding="utf-8",
+    )
+    for k in ("GEMINI_API_KEY", "OTHER_VAR", "EMPTY", "BAD-NAME"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ALREADY", "from-terminal")
+
+    names = dt.load_env_file(env)
+
+    assert names == ["GEMINI_API_KEY", "OTHER_VAR"]
+    assert dt.os.environ["GEMINI_API_KEY"] == "file-key"
+    assert dt.os.environ["OTHER_VAR"] == "two words"
+    assert dt.os.environ["ALREADY"] == "from-terminal"      # terminal value wins
+    assert "EMPTY" not in dt.os.environ and "BAD-NAME" not in dt.os.environ
+    assert dt.load_env_file(tmp_path / "missing.env") == []

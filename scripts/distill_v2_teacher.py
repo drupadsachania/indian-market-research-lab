@@ -607,10 +607,41 @@ def write_targets_parquet(rows_out: list[dict[str, Any]], out_path: Path) -> Non
     con.execute(f"COPY targets TO '{out_path.as_posix()}' (FORMAT PARQUET)")
 
 
+DEFAULT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+def load_env_file(path: Path = DEFAULT_ENV_FILE) -> list[str]:
+    """Load KEY=VALUE lines from a .env file into os.environ (no dependency). A variable already set in the
+    environment wins. Blank lines, '#' comments and an 'export ' prefix are allowed; one pair of matching
+    quotes around a value is removed. Returns the names it set (never the values)."""
+    if not path.is_file():
+        return []
+    set_names = []
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not key.replace("_", "").isalnum():
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key not in os.environ and value:
+            os.environ[key] = value
+            set_names.append(key)
+    return set_names
+
+
 def _make_live_clients(reasoning_model: str, thinking_level: str):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("GEMINI_API_KEY environment variable is required unless --dry-run or --replay is set.")
+        raise RuntimeError(
+            "GEMINI_API_KEY is required unless --dry-run or --replay is set: set it in your terminal, or put "
+            f"GEMINI_API_KEY=... in {DEFAULT_ENV_FILE} (see .env.example)."
+        )
     from google import genai  # lazy import so offline tests/dry-runs work without google-genai
 
     sdk_ver = getattr(genai, "__version__", "unknown")
@@ -795,6 +826,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    loaded = load_env_file()
+    if loaded:
+        print(f"Loaded from {DEFAULT_ENV_FILE.name}: {', '.join(loaded)}")
     if args.cmd == "qualify":
         return cmd_qualify(args)
     return cmd_distill(args)

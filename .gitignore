@@ -9,3 +9,8 @@ graphify-out/
 
 # FinBERT-v2 Colab run outputs belong under storage/finbert_v2/runs/ (spec v1.3 B6)
 finbert_v2_colab/
+
+# Local secrets (API keys). Never commit; see .env.example
+.env
+.env.*
+!.env.example
