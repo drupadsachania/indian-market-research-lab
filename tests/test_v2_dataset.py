@@ -51,13 +51,21 @@ def test_company_masking_metacharacters_and_ltd_variants():
         assert text_model == expected
         assert title in text_raw
 
-    # Non-NSE RSS must NOT be masked
+    # Non-NSE/BSE RSS must NOT be masked
     rss_model, rss_raw, rss_masked = vd.format_model_text(
         "mint_markets", "Infosys Q2 profit rises", "Infosys beat street estimates."
     )
     assert rss_masked is False
     assert rss_model == "[SRC: mint_markets] Infosys Q2 profit rises — Infosys beat street estimates."
     assert rss_raw == "Infosys Q2 profit rises — Infosys beat street estimates."
+
+    # BSE announcements strip scrip code / -$ before masking
+    bse_model, bse_raw, bse_masked = vd.format_model_text(
+        "bse_announcements", "Amco India Ltd-$ (530133)", "Amco India Limited has informed the Exchange."
+    )
+    assert bse_masked is True
+    assert bse_model == "[SRC: bse_announcements] [CO] — [CO] has informed the Exchange."
+    assert bse_raw == "Amco India Ltd-$ (530133) — Amco India Limited has informed the Exchange."
 
 
 # ---------------------------------------------------------------------------
@@ -575,7 +583,11 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4
     assert len(nb["cells"]) >= 10
+    cell1_src = "".join(nb["cells"][1]["source"])
+    cell3_src = "".join(nb["cells"][3]["source"])
     src_all = "\n".join("".join(c["source"]) for c in nb["cells"])
+    assert "transformers>=4.46,<5" not in cell1_src
+    assert "val_y_t = np.array" in cell3_src
     assert "evaluate_phase1_gates" not in src_all
     assert "test_mask = df['split'] == 'test'" in src_all
     assert "Vansh180/FinBERT-India-v1" in src_all
@@ -590,6 +602,8 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     assert "SUMMARY: {summary}" in src_all
     assert "minimize_scalar" in src_all
     assert "phase1_val_report.md" in src_all
+    assert "phase2_val_report.md" in src_all
+    assert "phase2_teacher_targets.parquet" in src_all
     assert "MAX_LEN = 256" in src_all
     assert "provenance.json" in src_all
     assert "val_gate_preview" in src_all

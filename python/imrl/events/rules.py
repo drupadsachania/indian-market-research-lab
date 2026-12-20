@@ -8,8 +8,16 @@ from dataclasses import dataclass, field
 from imrl.config import load_yaml
 
 _NSE_LINK_SYMBOL = re.compile(r"/corporate/([A-Z0-9&\-]+?)_\d{6,}")
+_BSE_TITLE_SCRIP = re.compile(r"\s*\(\d{5,6}\)\s*$")
+_BSE_TITLE_GROUP = re.compile(r"-\$+$")
 _LEGAL = re.compile(r"\b(limited|ltd\.?|ltd|pvt|private)\b", re.I)
 _PUNCT = re.compile(r"[^a-z0-9& ]+")
+
+
+def clean_bse_title(title: str) -> str:
+    """Strip trailing BSE scrip code '(540679)' and surveillance suffix '-$'."""
+    t = _BSE_TITLE_SCRIP.sub("", (title or "").strip())
+    return _BSE_TITLE_GROUP.sub("", t).strip()
 
 
 def norm(text: str) -> str:
@@ -105,6 +113,20 @@ def classify(source_id: str, title: str, summary: str | None, rules: Rules) -> d
                         break
                 return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]),
                         "score": 3 if r["match"] else 1, "evidence": how, "prior": prior, "official_filing": True}
+    if source_id == "bse_announcements":
+        low = (summary or "").lower()
+        for r in rules.nse_subjects:
+            if r["match"] in low:
+                how = f"BSE summary '{(summary or '').strip()[:80]}'" + (
+                    f" matched '{r['match']}'" if r["match"] else " (no specific rule)"
+                )
+                prior = r.get("prior")
+                for ph in rules.nse_phrases:
+                    if ph["match"] in low:
+                        prior, how = ph["direction"], how + f"; phrase '{ph['match']}' -> {ph['direction']}"
+                        break
+                return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]),
+                        "score": 3 if r["match"] else 1, "evidence": how, "prior": prior, "official_filing": True}
     if source_id == "nse_financial_results":
         return {"category": "corporate_earnings", "sub": "results", "routine": False, "score": 3,
                 "evidence": "NSE financial results feed", "prior": None, "official_filing": True}
@@ -122,8 +144,9 @@ def classify(source_id: str, title: str, summary: str | None, rules: Rules) -> d
             best, best_score = cat, score
     ev = (f"keywords for {best}: {', '.join(hits_by[best])} (score {best_score})" if best != "other"
           else "no category keywords matched")
-    if source_id == "sebi_rss" and best in ("other", "market_commentary"):
-        best, ev = "regulatory", "SEBI feed (default category)"
+    if source_id in ("sebi_rss", "bse_notices") and best in ("other", "market_commentary"):
+        default_ev = "SEBI feed (default category)" if source_id == "sebi_rss" else "BSE notices feed (default category)"
+        best, ev = "regulatory", default_ev
     return {"category": best, "sub": None, "routine": False, "score": best_score, "evidence": ev}
 
 
@@ -137,8 +160,12 @@ def entities(source_id: str, title: str, summary: str | None, link: str | None, 
             out[("stock", by_title[0])] = ("stock", by_title[0], title, by_title[1])
         elif m and m.group(1) in rules.symbols:
             out[("stock", m.group(1))] = ("stock", m.group(1), m.group(1), "nse_link_symbol")
+    if source_id == "bse_announcements":
+        by_title = rules.nse_title_to_symbol.get(norm(clean_bse_title(title)))
+        if by_title:
+            out[("stock", by_title[0])] = ("stock", by_title[0], title, by_title[1].replace("nse_", "bse_"))
     text = f"{title} {summary or ''}"
-    if source_id not in ("nse_announcements", "nse_financial_results") and rules.names is not None:
+    if source_id not in ("nse_announcements", "nse_financial_results", "bse_announcements") and rules.names is not None:
         for hit in set(rules.names.findall(norm(text))):
             sym = rules.name_to_symbol[hit]
             out.setdefault(("stock", sym), ("stock", sym, hit, "name"))
@@ -146,7 +173,7 @@ def entities(source_id: str, title: str, summary: str | None, link: str | None, 
         for hit in set(rules.names.findall(norm(title))):
             sym = rules.name_to_symbol[hit]
             out.setdefault(("stock", sym), ("stock", sym, hit, "name"))
-    if source_id != "nse_announcements":               # company filings: the company is the entity
+    if source_id not in ("nse_announcements", "bse_announcements"):               # company filings: the company is the entity
         for sec, rx in rules.sector_kw.items():
             h = rx.search(text)
             if h:

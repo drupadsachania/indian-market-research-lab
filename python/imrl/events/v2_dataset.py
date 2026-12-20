@@ -198,12 +198,15 @@ def format_model_text(source_id: str, title: str, summary: str | None) -> tuple[
     clean_title = (title or "").strip()
     clean_summary = (summary or "").strip()
     text_raw = f"{clean_title} — {clean_summary}" if clean_summary else clean_title
-    if source_id == "nse_announcements":
-        masked_summary, masked_flag = mask_company_name(clean_title, clean_summary)
+    if source_id in ("nse_announcements", "bse_announcements"):
+        mask_title = clean_title
+        if source_id == "bse_announcements":
+            mask_title = re.sub(r"-\$+$", "", re.sub(r"\s*\(\d{5,6}\)\s*$", "", clean_title)).strip()
+        masked_summary, masked_flag = mask_company_name(mask_title, clean_summary)
         text_model = (
-            f"[SRC: nse_announcements] [CO] — {masked_summary}"
+            f"[SRC: {source_id}] [CO] — {masked_summary}"
             if masked_summary
-            else "[SRC: nse_announcements] [CO]"
+            else f"[SRC: {source_id}] [CO]"
         )
         return text_model, text_raw, masked_flag
     text_model = (
