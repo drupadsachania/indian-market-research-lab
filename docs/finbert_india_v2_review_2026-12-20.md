@@ -67,3 +67,40 @@ cast the stripped columns to `object` explicitly before nulling them. Replace `i
 
 * L2 rewritten as in R1.
 * G7: the unseen-company slice has only **28** holdout items, too few to gate. Report it, but gate on it only when n ≥ 100.
+
+---
+
+## Re-review of the v1.2 fixes (uncommitted working tree, 2026-12-20)
+
+**Verdict: accepted, pending three fixes below.** Everything from R1 to R6 and §10 is done and verified:
+* Dedup holdout drops fell from 55 to 2, and val from 34 to 16, matching Claude's independent count of genuine near-boundary duplicates.
+* The re-export reproduces `manifest_sha256 = e3ae5e06…5642078` with unchanged audit counts.
+* 129 tests pass, including the four new required tests.
+
+### F1. Crash: scikit-learn `multi_class` (must fix)
+Notebook cell 7, `fit_multinomial_adapter_val`: `LogisticRegression(C=c, multi_class='multinomial', max_iter=1000)` (two calls)
+raises `TypeError: unexpected keyword argument 'multi_class'` on scikit-learn 1.9.1, where the argument has been removed; it was
+deprecated in 1.5. The pin `scikit-learn>=1.5` allows 1.9. **Fix:** delete `multi_class='multinomial'` from both calls (with
+`lbfgs`, multinomial is already the default for multiclass) and pin `scikit-learn>=1.5,<2`. Add an assertion in the test that
+checks the notebook source does not contain `multi_class`.
+
+### F2. The ledger is missing the baseline prediction hashes (spec L5, v1.2)
+`score_v2_holdout.py` records `predictions_sha256` for the candidate only. Also record
+`baseline_predictions_sha256: {name: sha256}` for every `--baseline` file in the ledger row. The refusal rule is unchanged
+(it applies to the candidate's hash only).
+
+### F3. Mask the company name in the teacher prompt for NSE filings (§4.1)
+`query_teacher` sends `HEADLINE: {row['title']}`, which for `nse_announcements` is the real company name, and the
+`SUMMARY` also contains it. The few-shot examples use `[CO]`. The company name is what would let the teacher draw on
+knowledge of events after the item date, which is exactly the hindsight the preamble forbids. **Fix:** for
+`nse_announcements`, send `HEADLINE: [CO]` and the `[CO]`-masked summary, i.e. the part of `text_model` after `"[CO] — "`.
+Leave RSS items unchanged. This must be done before the first teacher call: the 300-item qualification has to see the
+same input format as the mined items.
+
+### Spec change by Claude (no code change)
+§4.3 now specifies the anchor as `KL(p_ref ‖ p_θ)`, which is what the notebook implements
+(`F.kl_div(log_p, ref_probs)`). It is the standard distillation-direction anchor.
+
+### Not yet verified
+The notebook has not been executed. Phase 1 training, baseline inference and every `gemini-decision-2` call are unrun. After
+F1–F3, the first Colab run should save its full cell output (or the log) next to the checkpoints, so it can be reviewed before any holdout scoring.

@@ -6,6 +6,7 @@ refuses to score the same candidate twice, and appends every run to an immutable
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -23,10 +24,13 @@ from imrl.events.v2_metrics import (
     binary_pr_auc,
     clustered_stratified_bootstrap,
     compute_tone_metrics,
+    compute_v3_rules_metrics,
     evaluate_phase1_gates,
     evaluate_phase2_gates,
+    fit_head_v_nontext_lr,
     macro_f1,
     mean_payoff,
+    predict_head_v_nontext_lr,
     top_label_ece,
 )
 
@@ -73,15 +77,19 @@ def _load_dataset_rows(dataset_path: Path) -> list[dict[str, Any]]:
         con.close()
 
 
-def _existing_candidates(ledger_path: Path) -> set[str]:
+def _existing_ledger_entries(ledger_path: Path) -> tuple[set[str], set[str]]:
     if not ledger_path.exists():
-        return set()
-    out: set[str] = set()
+        return set(), set()
+    cands: set[str] = set()
+    hashes: set[str] = set()
     for line in ledger_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        out.add(str(json.loads(line)["candidate"]))
-    return out
+        obj = json.loads(line)
+        cands.add(str(obj["candidate"]))
+        if obj.get("predictions_sha256"):
+            hashes.add(str(obj["predictions_sha256"]))
+    return cands, hashes
 
 
 def score_holdout(
@@ -98,8 +106,17 @@ def score_holdout(
 ) -> dict[str, Any]:
     if not manifest_path.exists():
         raise HoldoutGateError(f"Refusing to run: frozen holdout manifest missing at {manifest_path} (L5).")
-    if candidate in _existing_candidates(ledger_path):
+    if not predictions_path.exists():
+        raise FileNotFoundError(f"Predictions file not found: {predictions_path}")
+
+    predictions_sha256 = hashlib.sha256(predictions_path.read_bytes()).hexdigest()
+    existing_cands, existing_hashes = _existing_ledger_entries(ledger_path)
+    if candidate in existing_cands:
         raise HoldoutGateError(f"Refusing to run: candidate '{candidate}' already scored in {ledger_path} (L5).")
+    if predictions_sha256 in existing_hashes:
+        raise HoldoutGateError(
+            f"Refusing to run: predictions SHA-256 '{predictions_sha256[:12]}...' already scored in {ledger_path} (L5)."
+        )
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest_sha = str(manifest["manifest_sha256"])
@@ -195,7 +212,7 @@ def score_holdout(
         p_c = np.array([preds[r["item_id"]]["p_cat"] for r in eval_rows], dtype=np.float64)
         head_c_acc = float(np.mean(np.argmax(p_c, axis=1) == y_c))
 
-    # Head V (G9)
+    # Head V (G9) with real §6 non-text LR + paired bootstrap CI
     hv_rows = [r for r in test_all_eval if r["volshock_eligible"] and r["volshock_label"] is not None]
     hv_pos = sum(int(r["volshock_label"]) for r in hv_rows)
     head_v_eval: dict[str, Any] = {"n_rows": len(hv_rows), "n_pos": hv_pos, "suppressed": hv_pos < 100}
@@ -203,37 +220,64 @@ def score_holdout(
         "p_volshock" in preds.get(r["item_id"], {}) and preds[r["item_id"]]["p_volshock"] is not None
         for r in hv_rows
     ):
-        y_v = np.array([int(r["volshock_label"]) for r in hv_rows], dtype=np.int64)
-        s_v = np.array([float(preds[r["item_id"]]["p_volshock"]) for r in hv_rows], dtype=np.float64)
-        head_v_eval["auroc"] = binary_auroc(y_v, s_v)
-        head_v_eval["delta_auroc_vs_lr"] = 0.0
-        head_v_eval["delta_ci_low"] = 0.0
+        train_hv = [r for r in all_rows if r["split"] == "train" and r["volshock_eligible"] and r["volshock_label"] is not None]
+        val_hv = [r for r in all_rows if r["split"] == "val" and r["volshock_eligible"] and r["volshock_label"] is not None]
+        if train_hv:
+            lr_model = fit_head_v_nontext_lr(train_hv, val_hv)
+            lr_s = predict_head_v_nontext_lr(hv_rows, lr_model)
+            y_v = np.array([int(r["volshock_label"]) for r in hv_rows], dtype=np.int64)
+            s_v = np.array([float(preds[r["item_id"]]["p_volshock"]) for r in hv_rows], dtype=np.float64)
+            hv_strata = ["NSE" for _ in hv_rows]
+            hv_clusters = [r["dedup_cluster_id"] for r in hv_rows]
+            paired_hv = clustered_stratified_bootstrap(
+                hv_strata,
+                hv_clusters,
+                lambda idx: binary_auroc(y_v[idx], s_v[idx]) - binary_auroc(y_v[idx], lr_s[idx]),
+            )
+            head_v_eval["auroc"] = binary_auroc(y_v, s_v)
+            head_v_eval["lr_auroc"] = binary_auroc(y_v, lr_s)
+            head_v_eval["lr_best_c"] = lr_model["best_c"]
+            head_v_eval["delta_auroc_vs_lr"] = paired_hv["point"]
+            head_v_eval["delta_ci_low"] = paired_hv["ci_low"]
+            head_v_eval["delta_ci_high"] = paired_hv["ci_high"]
 
-    # Baselines & bootstrap delta
-    baseline_metrics: dict[str, dict[str, Any]] = {}
-    baseline_p_tones: dict[str, np.ndarray] = {}
+    # Baselines (including v3_rules per §6 v1.2) & paired bootstrap delta
+    v3_dirs = [r.get("direction_v3") for r in eval_rows]
+    baseline_metrics: dict[str, dict[str, Any]] = {
+        "v3_rules": compute_v3_rules_metrics(y_true, v3_dirs, sources=sources)
+    }
+    baseline_pred_idx: dict[str, np.ndarray] = {
+        "v3_rules": np.array(
+            [TONE_TO_IDX.get(str(d or "unclear").lower(), TONE_TO_IDX["unclear"]) for d in v3_dirs],
+            dtype=np.int64,
+        )
+    }
+    baseline_predictions_sha256: dict[str, str] = {}
     for b_name, b_path in (baseline_paths or {}).items():
+        if not b_path.exists():
+            raise FileNotFoundError(f"Baseline predictions file not found: {b_path}")
+        baseline_predictions_sha256[b_name] = hashlib.sha256(b_path.read_bytes()).hexdigest()
         b_preds = _load_predictions(b_path)
         bp = np.array([b_preds[r["item_id"]]["p_tone"] for r in eval_rows], dtype=np.float64)
-        baseline_p_tones[b_name] = bp
+        baseline_pred_idx[b_name] = np.argmax(bp, axis=1)
         baseline_metrics[b_name] = compute_tone_metrics(y_true, bp, sources=sources)
 
     deltas: dict[str, dict[str, float]] = {}
-    if baseline_p_tones:
-        best_b_name = max(baseline_metrics, key=lambda k: baseline_metrics[k]["macro_f1"])
-        bp_best = baseline_p_tones[best_b_name]
-        deltas["macro_f1_vs_best_baseline"] = clustered_stratified_bootstrap(
-            strata,
-            clusters,
-            lambda idx: macro_f1(y_true[idx], np.argmax(p_tone[idx], axis=1), 4)
-            - macro_f1(y_true[idx], np.argmax(bp_best[idx], axis=1), 4),
-        )
+    best_b_name = max(baseline_metrics, key=lambda k: baseline_metrics[k]["macro_f1"])
+    b_pred_best = baseline_pred_idx[best_b_name]
+    deltas["macro_f1_vs_best_baseline"] = clustered_stratified_bootstrap(
+        strata,
+        clusters,
+        lambda idx: macro_f1(y_true[idx], np.argmax(p_tone[idx], axis=1), 4)
+        - macro_f1(y_true[idx], b_pred_best[idx], 4),
+    )
 
     p1_gate_report = evaluate_phase1_gates(
         cand_metrics,
         baseline_metrics,
         deltas=deltas,
         unseen_company_f1=unseen_f1,
+        unseen_company_n=int(np.sum(unseen_mask)),
         head_n_pr_auc=head_n_pr_auc,
         head_c_acc=head_c_acc,
         v3_cat_acc=v3_cat_acc,
@@ -269,12 +313,15 @@ def score_holdout(
 
     record = {
         "candidate": candidate,
+        "predictions_sha256": predictions_sha256,
+        "baseline_predictions_sha256": baseline_predictions_sha256,
         "scored_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "manifest_sha256": manifest_sha,
         "n_holdout_gold_total": len(holdout_gold_all),
         "n_holdout_gold_eval": len(eval_rows),
         "tone_metrics": cand_metrics,
         "unseen_company_f1": unseen_f1,
+        "unseen_company_n": int(np.sum(unseen_mask)),
         "unclear_reason_slices": unclear_slices,
         "head_n_pr_auc": head_n_pr_auc,
         "head_c_acc": head_c_acc,

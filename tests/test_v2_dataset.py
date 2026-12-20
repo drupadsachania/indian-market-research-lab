@@ -375,6 +375,114 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
             out_dir=out,
         )
 
+    # 5. Renamed candidate with identical predictions SHA-256 -> refuses (A2 / R6)
+    with pytest.raises(svh.HoldoutGateError):
+        svh.score_holdout(
+            dataset_path=ds_path,
+            manifest_path=man_path,
+            predictions_path=preds_path,
+            candidate="cand_1_renamed",
+            ledger_path=ledger_path,
+            out_dir=out,
+        )
+
+    # 6. Baseline predictions hashes recorded in ledger & reusable across candidates (F2)
+    base_preds_path = tmp_path / "base_prosus.jsonl"
+    base_preds = [
+        {"item_id": "ev_holdout", "p_tone": [0.70, 0.10, 0.10, 0.10]},
+        {"item_id": "ev_unused", "p_tone": [0.25, 0.25, 0.25, 0.25]},
+        {"item_id": "ev_prosp", "p_tone": [0.10, 0.20, 0.20, 0.50]},
+    ]
+    base_preds_path.write_text("\n".join(json.dumps(p) for p in base_preds), encoding="utf-8")
+    preds2_path = tmp_path / "preds2.jsonl"
+    preds2 = [
+        {"item_id": "ev_holdout", "p_tone": [0.90, 0.04, 0.03, 0.03], "p_cat": [1.0] + [0.0] * 12, "p_noise": 0.02, "p_volshock": 0.1},
+        {"item_id": "ev_unused", "p_tone": [0.2, 0.6, 0.1, 0.1], "p_cat": [1.0] + [0.0] * 12, "p_noise": 0.05, "p_volshock": 0.1},
+        {"item_id": "ev_prosp", "p_tone": [0.1, 0.1, 0.1, 0.7], "p_cat": [1.0] + [0.0] * 12, "p_noise": 0.05, "p_volshock": 0.1},
+    ]
+    preds2_path.write_text("\n".join(json.dumps(p) for p in preds2), encoding="utf-8")
+    import hashlib
+    expected_base_sha = hashlib.sha256(base_preds_path.read_bytes()).hexdigest()
+    rec2 = svh.score_holdout(
+        dataset_path=ds_path,
+        manifest_path=man_path,
+        predictions_path=preds2_path,
+        candidate="cand_2",
+        ledger_path=ledger_path,
+        out_dir=out,
+        baseline_paths={"prosus": base_preds_path},
+    )
+    assert rec2["baseline_predictions_sha256"] == {"prosus": expected_base_sha}
+
+    preds3_path = tmp_path / "preds3.jsonl"
+    preds3_path.write_text(preds2_path.read_text(encoding="utf-8").replace("0.90", "0.91").replace("0.04", "0.03"), encoding="utf-8")
+    rec3 = svh.score_holdout(
+        dataset_path=ds_path,
+        manifest_path=man_path,
+        predictions_path=preds3_path,
+        candidate="cand_3",
+        ledger_path=ledger_path,
+        out_dir=out,
+        baseline_paths={"prosus": base_preds_path},
+    )
+    assert rec3["baseline_predictions_sha256"] == {"prosus": expected_base_sha}
+    assert "predictions_sha256" in rec
+    assert "v3_rules" in rec["baseline_metrics"]
+
+
+def test_l2_dedup_time_bounded_no_chaining_or_distant_drops():
+    """v1.2 L2 (A1): 20-session same-company/subcat and 10-session boilerplate are NOT linked/dropped."""
+    session_idx = {date(2026, 11, 1) + timedelta(days=k): k for k in range(35)}
+    rows = [
+        # Same company + subcat 20 sessions apart across train -> test: must NOT drop
+        {
+            "item_id": "far_co_1",
+            "session_date": date(2026, 11, 2),
+            "split": "train",
+            "source_id": "nse_announcements",
+            "text_raw": "Eppeltone Engineers Limited — Wins Rs 10 Cr order",
+            "subcategory_v3": "order_win",
+            "linked_symbols": ["EPPELTONE"],
+            "_title": "Eppeltone Engineers Limited",
+        },
+        {
+            "item_id": "far_co_2",
+            "session_date": date(2026, 11, 22),
+            "split": "test",
+            "source_id": "nse_announcements",
+            "text_raw": "Eppeltone Engineers Limited — Wins Rs 25 Cr new order",
+            "subcategory_v3": "order_win",
+            "linked_symbols": ["EPPELTONE"],
+            "_title": "Eppeltone Engineers Limited",
+        },
+        # Identical boilerplate 10 sessions apart across train -> val: must NOT link or drop
+        {
+            "item_id": "bp_1",
+            "session_date": date(2026, 11, 5),
+            "split": "train",
+            "source_id": "nse_announcements",
+            "text_raw": "ABC Limited — Trading window closure notice under SEBI PIT regulations",
+            "subcategory_v3": "other",
+            "linked_symbols": ["ABC"],
+            "_title": "ABC Limited",
+        },
+        {
+            "item_id": "bp_2",
+            "session_date": date(2026, 11, 15),
+            "split": "val",
+            "source_id": "nse_announcements",
+            "text_raw": "ABC Limited — Trading window closure notice under SEBI PIT regulations",
+            "subcategory_v3": "other",
+            "linked_symbols": ["ABC"],
+            "_title": "ABC Limited",
+        },
+    ]
+    cids, dropped = vd.assign_dedup_clusters(rows, session_idx)
+    assert cids[0] != cids[1]
+    assert dropped[0] is False and dropped[1] is False
+    assert cids[2] != cids[3]
+    assert dropped[2] is False and dropped[3] is False
+
 
 # ---------------------------------------------------------------------------
 # 6. unclear_reason regex & Notebook Val-only integrity
@@ -391,23 +499,73 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     nb_path = Path(__file__).resolve().parents[1] / "scripts" / "finbert_v2_colab.ipynb"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4
-    assert len(nb["cells"]) >= 6
+    assert len(nb["cells"]) >= 10
     src_all = "\n".join("".join(c["source"]) for c in nb["cells"])
     assert "evaluate_phase1_gates" not in src_all
     assert "test_mask = df['split'] == 'test'" in src_all
     assert "Vansh180/FinBERT-India-v1" in src_all
+    assert "pandas>=2.2,<3" in src_all
+    assert ".astype('object')" in src_all
+    assert "is False" not in src_all
+    assert "Judge ONLY the text given below" in src_all
+    assert "multi_class" not in src_all
+    assert "scikit-learn>=1.5,<2" in src_all
+    assert "headline = '[CO]'" in src_all
+    assert "HEADLINE: {headline}" in src_all
+    assert "SUMMARY: {summary}" in src_all
+    assert "IsotonicRegression" in src_all
 
 
-def test_metrics_name_mapping_and_ece():
-    # ProsusAI order differs from Vansh180; adapt_3class_probs maps by name
-    probs = [
+def test_baseline_lr_adapter_g5_g7_and_head_v_lr():
+    # Val-fitted multinomial LR adapter maps 3-class probs by name to 4 classes summing to 1
+    val_probs = [
         {"negative": 0.05, "neutral": 0.15, "positive": 0.80},
         {"positive": 0.10, "negative": 0.80, "neutral": 0.10},
-        {"neutral": 0.35, "positive": 0.35, "negative": 0.30},
-    ]
-    out = vm.adapt_3class_probs(probs, tau_b=0.50)
-    assert out.shape == (3, 4)
+        {"neutral": 0.70, "positive": 0.15, "negative": 0.15},
+        {"neutral": 0.34, "positive": 0.33, "negative": 0.33},
+    ] * 5
+    y_val = np.array([0, 1, 2, 3] * 5, dtype=np.int64)
+    cids = [f"c{i}" for i in range(len(y_val))]
+    adapter = vm.fit_3class_to_4class_adapter(val_probs, y_val, cids)
+    out = vm.apply_3class_to_4class_adapter(val_probs[:4], adapter)
+    assert out.shape == (4, 4)
     assert np.allclose(out.sum(axis=1), 1.0)
-    assert np.argmax(out[0]) == vm.TONE_TO_IDX["positive"]
-    assert np.argmax(out[1]) == vm.TONE_TO_IDX["negative"]
-    assert np.argmax(out[2]) == vm.TONE_TO_IDX["unclear"]
+
+    # v3_rules excluded from G5 (has_probs=False, brier=None)
+    v3_m = vm.compute_v3_rules_metrics(y_val, ["positive", "negative", "neutral", "unclear"] * 5)
+    assert v3_m["has_probs"] is False
+    assert v3_m["brier"] is None
+
+    # G7 unseen-company slice: informational when n < 100, gated when n >= 100
+    cand_m = {
+        "macro_f1": 0.75, "unclear_recall": 0.82, "unclear_precision": 0.75,
+        "sign_flip_rate": 0.01, "ece": 0.02, "brier": 0.20, "mean_payoff": 0.30,
+        "nse": {"unclear_recall": 0.85}, "rss": {"negative_recall": 0.80, "macro_f1": 0.75},
+    }
+    base_m = {
+        "prosus": {"macro_f1": 0.55, "sign_flip_rate": 0.04, "brier": 0.35, "mean_payoff": 0.10, "rss": {"macro_f1": 0.60}},
+        "v3_rules": v3_m,
+    }
+    g_info = vm.evaluate_phase1_gates(
+        cand_m, base_m, deltas={"macro_f1_vs_best_baseline": {"ci_low": 0.05}},
+        unseen_company_f1=0.40, unseen_company_n=28, head_n_pr_auc=0.98, head_c_acc=0.80, v3_cat_acc=0.75,
+    )
+    assert g_info["gates"]["G7_unseen_company_status"] == "INFORMATIONAL_N_LT_100"
+    assert g_info["gates"]["G7_robustness"] is True
+
+    g_gated = vm.evaluate_phase1_gates(
+        cand_m, base_m, deltas={"macro_f1_vs_best_baseline": {"ci_low": 0.05}},
+        unseen_company_f1=0.40, unseen_company_n=120, head_n_pr_auc=0.98, head_c_acc=0.80, v3_cat_acc=0.75,
+    )
+    assert g_gated["gates"]["G7_unseen_company_status"] == "GATED"
+    assert g_gated["gates"]["G7_robustness"] is False
+
+    # Head V non-text LR fits and predicts probabilities in (0, 1)
+    hv_train = [
+        {"subcategory_v3": "order_win", "is_routine_v3": False, "prior_sigma_60d": 0.02, "prior_med_tv20": 5e7, "session_date": date(2026, 11, 10), "volshock_label": 1},
+        {"subcategory_v3": "other", "is_routine_v3": True, "prior_sigma_60d": 0.015, "prior_med_tv20": 2e7, "session_date": date(2026, 11, 11), "volshock_label": 0},
+    ] * 10
+    lr = vm.fit_head_v_nontext_lr(hv_train, hv_train[:4])
+    preds_hv = vm.predict_head_v_nontext_lr(hv_train[:2], lr)
+    assert preds_hv.shape == (2,)
+    assert np.all((preds_hv > 0.0) & (preds_hv < 1.0))

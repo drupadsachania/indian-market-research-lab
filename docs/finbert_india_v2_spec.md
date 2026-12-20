@@ -218,7 +218,7 @@ ordering matters only when the budget is capped and as the corpus grows.
 ### 4.3 Phase 2 objective (epochs 6–8)
 
 ```
-L2 = CE_T(gold) + 0.5 · w(x) · KL(q_teacher ‖ p_θ)  +  0.1 · KL(p_θ ‖ p_ref)      [p_ref = frozen calibrated Phase-1 model]
+L2 = CE_T(gold) + 0.5 · w(x) · KL(q_teacher ‖ p_θ)  +  0.1 · KL(p_ref ‖ p_θ)      [p_ref = frozen calibrated Phase-1 model]
      + the Phase-1 C/N/V terms on their usual targets (prevents drift)
 q_teacher: the teacher's probabilities if returned, else the one-hot choice smoothed with ε = 0.1.
 w(x):      the isotonic-calibrated teacher accuracy from §4.0.
@@ -380,6 +380,7 @@ Follow-ups outside this spec, for the user to decide:
 | A3 | §6 | Baselines get a val-fitted multinomial LR adapter from 3 to 4 classes. The hand-built `unclear` mass is removed. The v3-rules baseline is left out of G5. The Head V LR is specified, with a paired CI. | The v1.1 adapter invented probabilities, which distorted G5/G6 in v2's favour. |
 | A4 | §7 | Every delta CI is paired. Holdout size is updated to 610. | Unpaired CIs on deltas are too wide and can flip the gate. |
 | A5 | G7 | The unseen-company slice gates only at n ≥ 100 (currently 28). | 28 items cannot support a gate. |
+| A6 | §4.3 | The anchor is `KL(p_ref ‖ p_θ)` (the distillation direction), as implemented. | It matches the notebook; either direction anchors to Phase 1. |
 
 **Required build fixes that need no spec change** (details in the review file):
 * Notebook: pin `pandas>=2.2,<3`; cast the stripped columns to `object` before nulling them; no `is False` identity checks.
@@ -398,3 +399,9 @@ Follow-ups outside this spec, for the user to decide:
 
 **After the fixes:** regenerate the export. The manifest hash will change from `76e5dad2…50c7bc`. Then confirm that
 the audit counts are unchanged (L2 does not affect them) and record the new hash in this section before any holdout scoring.
+
+* **Recorded v1.2 export (2026-12-20):**
+  * `manifest_sha256`: `e3ae5e06f18dee3d176eec551dc9930ef85aa146d3615f4163799f65c5642078`
+  * Audit counts unchanged (`13 / 70 / 1,697 / 506 / 610 / 1,182 / 142 / 1,467 / 137`, `audit_verified: true`)
+  * L2 dedup: `13,179` clusters, `1,286` dropped total (`16` val gold, `2` test gold; down from `34` / `55`)
+  * L6 unseen-company holdout gold: `29` items (`< 100`, informational per G7)

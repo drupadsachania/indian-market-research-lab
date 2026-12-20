@@ -62,18 +62,11 @@ def apply_temperature(logits: np.ndarray, temperature: float, *, binary: bool = 
     return sigmoid(scaled) if binary else softmax(scaled)
 
 
-def adapt_3class_probs(
-    probs_3class_by_name: Sequence[dict[str, float]],
-    tau_b: float,
-    temperature: float = 1.0,
-) -> np.ndarray:
-    """Map 3-class baseline probabilities by label name (never index) into 4-class TONE_LABELS.
-
-    Per spec §6: predict `unclear` when max p < tau_b after temperature scaling.
-    """
+def _extract_3class_raw(probs_3class_by_name: Sequence[dict[str, float]]) -> np.ndarray:
+    """Extract [positive, negative, neutral] probabilities by label name (never index)."""
     n = len(probs_3class_by_name)
     if n == 0:
-        return np.zeros((0, 4), dtype=np.float64)
+        return np.zeros((0, 3), dtype=np.float64)
     raw = np.zeros((n, 3), dtype=np.float64)
     for i, d in enumerate(probs_3class_by_name):
         norm = {str(k).lower(): float(v) for k, v in d.items()}
@@ -81,16 +74,117 @@ def adapt_3class_probs(
         p_neg = norm.get("negative", norm.get("neg", 0.0))
         p_neu = norm.get("neutral", norm.get("neu", 0.0))
         raw[i] = [p_pos, p_neg, p_neu]
-    raw = np.clip(raw, 1e-7, 1.0)
-    raw = raw / np.sum(raw, axis=1, keepdims=True)
-    if abs(temperature - 1.0) > 1e-6:
-        raw = softmax(np.log(raw) / max(temperature, 1e-4))
-    max_p = np.max(raw, axis=1)
-    u = np.where(max_p < tau_b, np.clip(1.0 - max_p / max(tau_b, 1e-6), 0.55, 1.0), 0.0)
-    out = np.zeros((n, 4), dtype=np.float64)
-    out[:, :3] = raw * (1.0 - u[:, None])
-    out[:, 3] = u
+    raw = np.clip(raw, 1e-6, 1.0)
+    return raw / np.sum(raw, axis=1, keepdims=True)
+
+
+def _fit_multinomial_lr(X: np.ndarray, y: np.ndarray, C: float, n_classes: int = 4) -> tuple[np.ndarray, np.ndarray]:
+    """L2-regularized multinomial logistic regression via L-BFGS-B."""
+    n, d = X.shape
+    lam = 1.0 / max(float(C), 1e-6)
+    y_oh = np.zeros((n, n_classes), dtype=np.float64)
+    y_oh[np.arange(n), y] = 1.0
+
+    def loss_and_grad(params: np.ndarray) -> tuple[float, np.ndarray]:
+        W = params[: d * n_classes].reshape(d, n_classes)
+        b = params[d * n_classes :]
+        logits = X @ W + b
+        probs = softmax(logits)
+        nll = -float(np.sum(y_oh * np.log(np.clip(probs, 1e-12, 1.0))))
+        reg = 0.5 * lam * float(np.sum(W * W))
+        diff = probs - y_oh
+        gW = (X.T @ diff) + lam * W
+        gb = np.sum(diff, axis=0)
+        return nll + reg, np.concatenate([gW.ravel(), gb])
+
+    x0 = np.zeros(d * n_classes + n_classes, dtype=np.float64)
+    res = minimize(loss_and_grad, x0=x0, jac=True, method="L-BFGS-B")
+    W = res.x[: d * n_classes].reshape(d, n_classes)
+    b = res.x[d * n_classes :]
+    return W, b
+
+
+def _group_kfold_indices(cluster_ids: Sequence[str], n_splits: int = 5) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Deterministic greedy balanced group k-fold by dedup_cluster_id."""
+    clusters: dict[str, list[int]] = {}
+    for i, cid in enumerate(cluster_ids):
+        clusters.setdefault(str(cid), []).append(i)
+    k = min(n_splits, len(clusters))
+    if k < 2:
+        all_idx = np.arange(len(cluster_ids), dtype=np.int64)
+        return [(all_idx, all_idx)]
+    folds: list[list[int]] = [[] for _ in range(k)]
+    for _, idxs in sorted(clusters.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        smallest = min(range(k), key=lambda f: len(folds[f]))
+        folds[smallest].extend(idxs)
+    out: list[tuple[np.ndarray, np.ndarray]] = []
+    for f in range(k):
+        va = np.array(sorted(folds[f]), dtype=np.int64)
+        tr = np.array(sorted(i for j in range(k) if j != f for i in folds[j]), dtype=np.int64)
+        out.append((tr, va))
     return out
+
+
+def fit_3class_to_4class_adapter(
+    probs_3class_by_name: Sequence[dict[str, float]],
+    y_val: np.ndarray,
+    cluster_ids_val: Sequence[str],
+    *,
+    c_grid: Sequence[float] = (0.01, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0),
+) -> dict[str, Any]:
+    """Fit val-only multinomial LR mapping 3 log-probabilities -> 4 tone classes (spec §6 v1.2)."""
+    X = np.log(_extract_3class_raw(probs_3class_by_name))
+    y = np.asarray(y_val, dtype=np.int64)
+    splits = _group_kfold_indices(cluster_ids_val, n_splits=5)
+
+    best_c = float(c_grid[0])
+    best_nll = float("inf")
+    for c in c_grid:
+        oof_nll = 0.0
+        oof_n = 0
+        for tr, va in splits:
+            W, b = _fit_multinomial_lr(X[tr], y[tr], C=float(c), n_classes=4)
+            p_va = softmax(X[va] @ W + b)
+            oof_nll += -float(np.sum(np.log(np.clip(p_va[np.arange(len(va)), y[va]], 1e-12, 1.0))))
+            oof_n += len(va)
+        mean_nll = oof_nll / max(oof_n, 1)
+        if mean_nll < best_nll:
+            best_nll = mean_nll
+            best_c = float(c)
+
+    W_full, b_full = _fit_multinomial_lr(X, y, C=best_c, n_classes=4)
+    return {"W": W_full, "b": b_full, "best_c": best_c, "cv_nll": best_nll}
+
+
+def apply_3class_to_4class_adapter(
+    probs_3class_by_name: Sequence[dict[str, float]],
+    adapter: dict[str, Any],
+) -> np.ndarray:
+    """Apply val-fitted multinomial LR adapter to 3-class probs, returning 4-class probs summing to 1."""
+    if len(probs_3class_by_name) == 0:
+        return np.zeros((0, 4), dtype=np.float64)
+    X = np.log(_extract_3class_raw(probs_3class_by_name))
+    return softmax(X @ adapter["W"] + adapter["b"])
+
+
+def tune_tau_b_diagnostic(
+    probs_3class_by_name: Sequence[dict[str, float]],
+    y_val: np.ndarray,
+) -> tuple[float, float]:
+    """Diagnostic-only val sweep of max-p < tau_b -> unclear (not used for any gate, spec §6 v1.2)."""
+    raw = _extract_3class_raw(probs_3class_by_name)
+    y = np.asarray(y_val, dtype=np.int64)
+    if len(y) == 0:
+        return 0.5, 0.0
+    max_p = np.max(raw, axis=1)
+    arg3 = np.argmax(raw, axis=1)
+    best_tau, best_f1 = 0.5, -1.0
+    for tau in np.linspace(0.35, 0.85, 26):
+        pred = np.where(max_p < tau, TONE_TO_IDX["unclear"], arg3)
+        f1 = macro_f1(y, pred, 4)
+        if f1 > best_f1:
+            best_f1, best_tau = f1, float(tau)
+    return best_tau, best_f1
 
 
 def decide_with_payoff(p_tone: np.ndarray, R: np.ndarray = PAYOFF_R) -> np.ndarray:
@@ -278,21 +372,166 @@ def clustered_stratified_bootstrap(
     }
 
 
+def compute_v3_rules_metrics(
+    y_true: np.ndarray,
+    directions_v3: Sequence[str | None],
+    sources: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Score v3 rules baseline (no probabilities; excluded from G5 per spec §6 v1.2)."""
+    y_pred = np.array(
+        [TONE_TO_IDX.get(str(d or "unclear").lower(), TONE_TO_IDX["unclear"]) for d in directions_v3],
+        dtype=np.int64,
+    )
+    unc_stats = class_stats(y_true, y_pred, TONE_TO_IDX["unclear"])
+    neg_stats = class_stats(y_true, y_pred, TONE_TO_IDX["negative"])
+    res: dict[str, Any] = {
+        "n": int(len(y_true)),
+        "has_probs": False,
+        "macro_f1": macro_f1(y_true, y_pred, 4),
+        "accuracy": float(np.mean(y_true == y_pred)) if len(y_true) else 0.0,
+        "unclear_recall": unc_stats["recall"],
+        "unclear_precision": unc_stats["precision"],
+        "negative_recall": neg_stats["recall"],
+        "sign_flip_rate": sign_flip_rate(y_true, y_pred),
+        "ece": None,
+        "brier": None,
+        "mean_payoff": float(np.mean(PAYOFF_R[y_true, y_pred])) if len(y_true) else 0.0,
+        "cohens_kappa": cohens_kappa(y_true, y_pred, 4),
+    }
+    if sources is not None:
+        src_arr = np.asarray(list(sources))
+        for name, mask in (
+            ("nse", src_arr == "nse_announcements"),
+            ("rss", src_arr != "nse_announcements"),
+        ):
+            if np.any(mask):
+                sub_dirs = [directions_v3[i] for i in np.where(mask)[0]]
+                res[name] = compute_v3_rules_metrics(y_true[mask], sub_dirs, sources=None)
+    return res
+
+
+def _head_v_features(
+    rows: Sequence[dict[str, Any]],
+    subcats: Sequence[str],
+    sigma_mean: float,
+    sigma_std: float,
+    tv_mean: float,
+    tv_std: float,
+) -> np.ndarray:
+    sub_idx = {s: j for j, s in enumerate(subcats)}
+    d = len(subcats) + 1 + 2 + 5  # subcat one-hot + routine + log_sigma + log_tv + weekday(0..4)
+    X = np.zeros((len(rows), d), dtype=np.float64)
+    off_routine = len(subcats)
+    off_sigma = off_routine + 1
+    off_tv = off_routine + 2
+    off_wd = off_routine + 3
+    for i, r in enumerate(rows):
+        sc = str(r.get("subcategory_v3") or "")
+        if sc in sub_idx:
+            X[i, sub_idx[sc]] = 1.0
+        X[i, off_routine] = 1.0 if r.get("is_routine_v3") else 0.0
+        ls = float(np.log(max(float(r.get("prior_sigma_60d") or 1e-4), 1e-6)))
+        lt = float(np.log(max(float(r.get("prior_med_tv20") or 1.0), 1.0)))
+        X[i, off_sigma] = (ls - sigma_mean) / max(sigma_std, 1e-6)
+        X[i, off_tv] = (lt - tv_mean) / max(tv_std, 1e-6)
+        sd = r.get("session_date")
+        wd = sd.weekday() if hasattr(sd, "weekday") else 0
+        if 0 <= wd < 5:
+            X[i, off_wd + wd] = 1.0
+    return X
+
+
+def _fit_binary_lr(X: np.ndarray, y: np.ndarray, C: float) -> tuple[np.ndarray, float]:
+    d = X.shape[1]
+    lam = 1.0 / max(float(C), 1e-6)
+
+    def loss_and_grad(params: np.ndarray) -> tuple[float, np.ndarray]:
+        w = params[:-1]
+        b = params[-1]
+        p = np.clip(sigmoid(X @ w + b), 1e-12, 1.0 - 1e-12)
+        nll = -float(np.sum(y * np.log(p) + (1.0 - y) * np.log(1.0 - p)))
+        reg = 0.5 * lam * float(np.sum(w * w))
+        diff = p - y
+        gw = (X.T @ diff) + lam * w
+        gb = float(np.sum(diff))
+        return nll + reg, np.append(gw, gb)
+
+    res = minimize(loss_and_grad, x0=np.zeros(d + 1, dtype=np.float64), jac=True, method="L-BFGS-B")
+    return res.x[:-1], float(res.x[-1])
+
+
+def fit_head_v_nontext_lr(
+    train_rows: Sequence[dict[str, Any]],
+    val_rows: Sequence[dict[str, Any]],
+    *,
+    c_grid: Sequence[float] = (0.01, 0.1, 0.3, 1.0, 3.0, 10.0),
+) -> dict[str, Any]:
+    """Fit §6 non-text L2 logistic regression on train eligible rows, choosing C on val."""
+    subcats = sorted({str(r.get("subcategory_v3") or "") for r in train_rows if r.get("subcategory_v3")})
+    log_sig = np.array([np.log(max(float(r.get("prior_sigma_60d") or 1e-4), 1e-6)) for r in train_rows])
+    log_tv = np.array([np.log(max(float(r.get("prior_med_tv20") or 1.0), 1.0)) for r in train_rows])
+    s_mean, s_std = float(np.mean(log_sig)), float(np.std(log_sig)) or 1.0
+    t_mean, t_std = float(np.mean(log_tv)), float(np.std(log_tv)) or 1.0
+
+    X_tr = _head_v_features(train_rows, subcats, s_mean, s_std, t_mean, t_std)
+    y_tr = np.array([int(r["volshock_label"]) for r in train_rows], dtype=np.float64)
+
+    best_c = float(c_grid[0])
+    best_w, best_b = _fit_binary_lr(X_tr, y_tr, best_c)
+    if len(val_rows) > 0:
+        X_va = _head_v_features(val_rows, subcats, s_mean, s_std, t_mean, t_std)
+        y_va = np.array([int(r["volshock_label"]) for r in val_rows], dtype=np.float64)
+        best_nll = float("inf")
+        for c in c_grid:
+            w, b = _fit_binary_lr(X_tr, y_tr, float(c))
+            p_va = np.clip(sigmoid(X_va @ w + b), 1e-12, 1.0 - 1e-12)
+            nll = -float(np.mean(y_va * np.log(p_va) + (1.0 - y_va) * np.log(1.0 - p_va)))
+            if nll < best_nll:
+                best_nll = nll
+                best_c = float(c)
+                best_w, best_b = w, b
+
+    return {
+        "w": best_w,
+        "b": best_b,
+        "best_c": best_c,
+        "subcats": subcats,
+        "sigma_mean": s_mean,
+        "sigma_std": s_std,
+        "tv_mean": t_mean,
+        "tv_std": t_std,
+    }
+
+
+def predict_head_v_nontext_lr(rows: Sequence[dict[str, Any]], model: dict[str, Any]) -> np.ndarray:
+    X = _head_v_features(
+        rows,
+        model["subcats"],
+        model["sigma_mean"],
+        model["sigma_std"],
+        model["tv_mean"],
+        model["tv_std"],
+    )
+    return sigmoid(X @ model["w"] + model["b"])
+
+
 def evaluate_phase1_gates(
     cand_metrics: dict[str, Any],
     baseline_metrics: dict[str, dict[str, Any]],
     *,
     deltas: dict[str, dict[str, float]],
     unseen_company_f1: float | None,
+    unseen_company_n: int = 0,
     head_n_pr_auc: float | None,
     head_c_acc: float | None,
     v3_cat_acc: float | None,
     head_v_eval: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate spec §7 Phase 1 Go/No-Go gates (G1–G10)."""
+    """Evaluate spec §7 Phase 1 Go/No-Go gates (G1–G10, amended v1.2)."""
     best_base_f1 = max((b["macro_f1"] for b in baseline_metrics.values()), default=0.0)
     best_base_flip = min((b["sign_flip_rate"] for b in baseline_metrics.values()), default=1.0)
-    best_base_brier = min((b["brier"] for b in baseline_metrics.values()), default=1.0)
+    prob_briers = [b["brier"] for b in baseline_metrics.values() if b.get("brier") is not None]
+    best_base_brier = min(prob_briers, default=1.0)
     best_base_payoff = max((b["mean_payoff"] for b in baseline_metrics.values()), default=0.0)
     prosus_rss_f1 = (
         baseline_metrics.get("prosus", {}).get("rss", {}).get("macro_f1", 0.0)
@@ -316,10 +555,16 @@ def evaluate_phase1_gates(
     g4 = rss_m.get("negative_recall", 0.0) >= 0.70
     g5 = cand_metrics["ece"] <= 0.05 and cand_metrics["brier"] < best_base_brier
     g6 = cand_metrics["mean_payoff"] > 0.0 and cand_metrics["mean_payoff"] >= best_base_payoff
-    g7 = (
-        rss_m.get("macro_f1", 0.0) >= prosus_rss_f1
-        and (unseen_company_f1 is None or unseen_company_f1 >= cand_metrics["macro_f1"] - 0.07)
+
+    # G7 (amended v1.2 A5): unseen-company slice gated only at n >= 100
+    unseen_gated = unseen_company_n >= 100
+    unseen_ok = (
+        (not unseen_gated)
+        or (unseen_company_f1 is not None and unseen_company_f1 >= cand_metrics["macro_f1"] - 0.07)
     )
+    g7 = rss_m.get("macro_f1", 0.0) >= prosus_rss_f1 and unseen_ok
+    g7_unseen_status = "GATED" if unseen_gated else "INFORMATIONAL_N_LT_100"
+
     g8 = head_n_pr_auc is not None and head_n_pr_auc >= 0.97
 
     # G9: suppressed until holdout has >= 100 positive eligible rows
@@ -344,6 +589,7 @@ def evaluate_phase1_gates(
         "G5_calibration": g5,
         "G6_mean_payoff": g6,
         "G7_robustness": g7,
+        "G7_unseen_company_status": g7_unseen_status,
         "G8_head_n": g8,
         "G9_head_v_status": g9_status,
         "G10_head_c": g10,

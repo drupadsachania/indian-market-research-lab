@@ -66,6 +66,8 @@ CREATE OR REPLACE TEMP TABLE v2_export (
     source_id VARCHAR,
     published_ist TIMESTAMP,
     time_bucket VARCHAR,
+    title VARCHAR,
+    summary VARCHAR,
     text_model VARCHAR,
     text_raw VARCHAR,
     company_masked BOOLEAN,
@@ -324,72 +326,101 @@ def assign_dedup_clusters(
     rows: list[dict[str, Any]],
     session_idx: dict[date, int],
 ) -> tuple[list[str], list[bool]]:
-    """Assign L2 same-story dedup clusters and mark cross-split later members dropped.
+    """Assign L2 same-story dedup clusters and mark direct earlier-split edges dropped (v1.2).
 
-    Cluster rules (spec §3 L2):
-    - Text 5-gram Jaccard >= 0.8 on lowercased \\w+ tokens of `text_raw`.
-    - Same company (each linked stock symbol; plus normalized title for `nse_announcements`)
-      AND same `subcategory_v3` within 3 trading sessions.
+    Edges (spec §3 L2 amended v1.2):
+    - Two items are linked ONLY if abs(session_ord[i] - session_ord[j]) <= 3 AND either:
+      (a) 5-gram Jaccard >= 0.8 on lowercased \\w+ tokens of `text_raw` (or identical tokens if < 5), or
+      (b) same company (linked stock symbol or normalized NSE title) AND same `subcategory_v3`.
+    - `dedup_dropped_from_eval = True` ONLY if an item has a DIRECT edge to an earlier split.
+    - `dedup_cluster_id` = connected components of these time-bounded edges.
     """
     n = len(rows)
     if n == 0:
         return [], []
     uf = _UnionFind.create(n)
+    split_rank = {"train": 0, "val": 1, "test": 2}
+    s_ords = [session_idx[r["session_date"]] for r in rows]
+    ranks = [split_rank[r["split"]] for r in rows]
+    has_earlier_split_edge = [False] * n
 
-    # 1. Exact token-tuple grouping + 5-gram prefix-filtered Jaccard >= 0.8
-    token_tuples: list[tuple[str, ...]] = []
+    def _add_edge(a: int, b: int) -> None:
+        if abs(s_ords[a] - s_ords[b]) > 3:
+            return
+        uf.union(a, b)
+        if ranks[a] < ranks[b]:
+            has_earlier_split_edge[b] = True
+        elif ranks[b] < ranks[a]:
+            has_earlier_split_edge[a] = True
+
+    # 1. Exact token-tuple grouping + 5-gram prefix-filtered Jaccard >= 0.8 (time-bounded <= 3 sessions)
     exact_groups: dict[tuple[str, ...], list[int]] = {}
-    fivegrams_per_row: list[frozenset[tuple[str, ...]] | None] = [None] * n
-    df: dict[tuple[str, ...], int] = {}
-
     for i, r in enumerate(rows):
         toks = tuple(_TOKEN_RE.findall((r["text_raw"] or "").lower()))
-        token_tuples.append(toks)
         exact_groups.setdefault(toks, []).append(i)
 
-    reps: list[int] = []
-    for idxs in exact_groups.values():
-        first = idxs[0]
-        for j in idxs[1:]:
-            uf.union(first, j)
-        reps.append(first)
-        toks = token_tuples[first]
+    group_keys: list[tuple[str, ...]] = []
+    group_lists: list[list[int]] = []
+    fivegrams_per_group: list[frozenset[tuple[str, ...]] | None] = []
+    df: dict[tuple[str, ...], int] = {}
+
+    for toks, idxs in exact_groups.items():
+        idxs_sorted = sorted(idxs, key=lambda idx: (s_ords[idx], idx))
+        # Direct time-bounded edges within exact-text group
+        for a_pos in range(len(idxs_sorted)):
+            row_a = idxs_sorted[a_pos]
+            for b_pos in range(a_pos + 1, len(idxs_sorted)):
+                row_b = idxs_sorted[b_pos]
+                if s_ords[row_b] - s_ords[row_a] > 3:
+                    break
+                _add_edge(row_a, row_b)
+        g_idx = len(group_keys)
+        group_keys.append(toks)
+        group_lists.append(idxs_sorted)
         if len(toks) >= 5:
             grams = frozenset(toks[k : k + 5] for k in range(len(toks) - 4))
-            fivegrams_per_row[first] = grams
+            fivegrams_per_group.append(grams)
             for g in grams:
                 df[g] = df.get(g, 0) + 1
+        else:
+            fivegrams_per_group.append(None)
 
-    # Prefix-filtered inverted index: for J(A, B) >= 0.8, |A & B| >= 0.8 * max(|A|, |B|),
-    # so any match must share at least one of the (floor(0.2 * |A|) + 1) rarest grams of A.
+    # Prefix-filtered inverted index over distinct token-tuple groups with >= 5 tokens
     inv: dict[tuple[str, ...], list[int]] = {}
-    sorted_reps = sorted(
-        (i for i in reps if fivegrams_per_row[i] is not None),
-        key=lambda i: len(fivegrams_per_row[i]),  # type: ignore[arg-type]
+    sorted_g_idxs = sorted(
+        (g_i for g_i in range(len(group_keys)) if fivegrams_per_group[g_i] is not None),
+        key=lambda g_i: len(fivegrams_per_group[g_i]),  # type: ignore[arg-type]
     )
-    for i in sorted_reps:
-        grams = fivegrams_per_row[i]
+    for g_i in sorted_g_idxs:
+        grams = fivegrams_per_group[g_i]
         assert grams is not None
         ordered = sorted(grams, key=lambda g: (df[g], g))
         prefix_len = min(len(ordered), int(0.2 * len(ordered)) + 1)
         candidates: set[int] = set()
         for g in ordered[:prefix_len]:
-            for prev_idx in inv.get(g, ()):
-                candidates.add(prev_idx)
-        for cand in candidates:
-            if uf.find(i) == uf.find(cand):
-                continue
-            g_cand = fivegrams_per_row[cand]
+            for prev_g in inv.get(g, ()):
+                candidates.add(prev_g)
+        for cand_g in candidates:
+            g_cand = fivegrams_per_group[cand_g]
             assert g_cand is not None
-            # Size bound for Jaccard >= 0.8
             if len(g_cand) < 0.8 * len(grams):
                 continue
             inter = len(grams & g_cand)
             union_sz = len(grams) + len(g_cand) - inter
             if union_sz > 0 and (inter / union_sz) >= 0.8:
-                uf.union(i, cand)
+                # Two-pointer time-bounded join between group_lists[g_i] and group_lists[cand_g]
+                la, lb = group_lists[g_i], group_lists[cand_g]
+                b_start = 0
+                for row_a in la:
+                    oa = s_ords[row_a]
+                    while b_start < len(lb) and s_ords[lb[b_start]] < oa - 3:
+                        b_start += 1
+                    b_pos = b_start
+                    while b_pos < len(lb) and s_ords[lb[b_pos]] <= oa + 3:
+                        _add_edge(row_a, lb[b_pos])
+                        b_pos += 1
         for g in ordered[:prefix_len]:
-            inv.setdefault(g, []).append(i)
+            inv.setdefault(g, []).append(g_i)
 
     # 2. Same company + same subcategory within 3 trading sessions
     comp_sub_buckets: dict[tuple[str, str], list[tuple[int, int]]] = {}
@@ -397,10 +428,10 @@ def assign_dedup_clusters(
         sub = (r.get("subcategory_v3") or "").strip()
         if not sub:
             continue
-        s_ord = session_idx[r["session_date"]]
+        s_ord = s_ords[i]
         companies: set[str] = set(r.get("linked_symbols") or ())
         if r["source_id"] == "nse_announcements":
-            norm_co = re.sub(r"\s+", " ", (r.get("_title") or "").strip().lower())
+            norm_co = re.sub(r"\s+", " ", (r.get("_title") or r.get("title") or "").strip().lower())
             if norm_co:
                 companies.add(f"TITLE:{norm_co}")
         for co in companies:
@@ -416,26 +447,21 @@ def assign_dedup_clusters(
                 ord_b, row_b = entries[b_idx]
                 if ord_b - ord_a > 3:
                     break
-                uf.union(row_a, row_b)
+                _add_edge(row_a, row_b)
 
-    # 3. Assign deterministic cluster IDs and cross-split drop flags
+    # 3. Connected components of time-bounded edges -> dedup_cluster_id
     clusters: dict[int, list[int]] = {}
     for i in range(n):
         clusters.setdefault(uf.find(i), []).append(i)
 
-    split_rank = {"train": 0, "val": 1, "test": 2}
     cluster_ids = [""] * n
-    dropped = [False] * n
     for members in clusters.values():
         min_date = min(rows[m]["session_date"] for m in members)
         min_item = min(rows[m]["item_id"] for m in members)
         cid = hashlib.sha256(f"{min_date.isoformat()}|{min_item}".encode("utf-8")).hexdigest()[:16]
-        owner_rank = min(split_rank[rows[m]["split"]] for m in members)
         for m in members:
             cluster_ids[m] = cid
-            if split_rank[rows[m]["split"]] > owner_rank:
-                dropped[m] = True
-    return cluster_ids, dropped
+    return cluster_ids, has_earlier_split_edge
 
 
 def _check_audit_baselines(counts: dict[str, int]) -> list[str]:
@@ -702,6 +728,8 @@ def export_v2_dataset(
                     "source_id": source_id,
                     "published_ist": pub_ist,
                     "time_bucket": time_bucket,
+                    "title": (title or "").strip(),
+                    "summary": (summary or "").strip(),
                     "text_model": text_model,
                     "text_raw": text_raw,
                     "company_masked": company_masked,
@@ -788,6 +816,8 @@ def export_v2_dataset(
                 r["source_id"],
                 r["published_ist"],
                 r["time_bucket"],
+                r["title"],
+                r["summary"],
                 r["text_model"],
                 r["text_raw"],
                 r["company_masked"],
@@ -815,7 +845,7 @@ def export_v2_dataset(
             for r in records
         ]
         mem.executemany(
-            f"INSERT INTO v2_export VALUES ({','.join('?' * 29)})",
+            f"INSERT INTO v2_export VALUES ({','.join('?' * 31)})",
             insert_rows,
         )
         mem.execute(f"COPY v2_export TO '{parquet_path.as_posix()}' (FORMAT PARQUET)")
@@ -854,7 +884,7 @@ def export_v2_dataset(
 
     # Write frozen holdout manifest (L5)
     manifest_doc = {
-        "spec_version": "1.1",
+        "spec_version": "1.2",
         "manifest_sha256": manifest_sha256,
         "cutoff_utc": cutoff_utc.isoformat(),
         "holdout_count": len(holdout_items),
