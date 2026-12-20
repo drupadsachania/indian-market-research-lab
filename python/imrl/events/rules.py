@@ -44,6 +44,8 @@ class Rules:
     symbols: set[str] = field(default_factory=set)
     sentiment: dict = field(default_factory=dict)
     industry_to_sector: dict = field(default_factory=dict)
+    bse_announcement_rules: list[dict] = field(default_factory=list)   # each with compiled "rx"
+    bse_notice_rules: list[dict] = field(default_factory=list)
 
     @classmethod
     def load(cls, settings, con=None) -> "Rules":
@@ -59,7 +61,9 @@ class Rules:
                 {k: _kw_regex(v) for k, v in c["macro_keywords"].items()},
                 sentiment=sent_cfg, industry_to_sector=c["industry_to_sector"],
                 noise=re.compile("|".join(c.get("publisher_noise", [])), re.I) if c.get("publisher_noise") else None,
-                nse_phrases=c.get("nse_phrases", []))
+                nse_phrases=c.get("nse_phrases", []),
+                bse_announcement_rules=_compile_rules(c.get("bse_announcement_rules", [])),
+                bse_notice_rules=_compile_rules(c.get("bse_notice_rules", [])))
         if con is not None:
             r.build_names(con, c.get("aliases", {}))
         return r
@@ -98,6 +102,37 @@ class Rules:
             self.names = re.compile(r"(?<![a-z0-9])(" + "|".join(alts) + r")(?![a-z0-9])")
 
 
+def _compile_rules(rows: list[dict]) -> list[dict]:
+    return [{**r, "rx": re.compile(r["match"], re.I)} for r in rows]
+
+
+def _apply_phrases(prior, how: str, low: str, rules: Rules):
+    for ph in rules.nse_phrases:
+        if ph["match"] in low:
+            return ph["direction"], how + f"; phrase '{ph['match']}' -> {ph['direction']}"
+    return prior, how
+
+
+def _bse_announcement(summary: str | None, rules: Rules) -> dict:
+    """BSE free-text descriptions: BSE rules first, then NSE subject substrings on the same text."""
+    text = (summary or "").strip()
+    low = text.lower()
+    for r in rules.bse_announcement_rules:
+        m = r["rx"].search(text)
+        if m:
+            prior, how = _apply_phrases(r.get("prior"), f"BSE text matched '{m.group(0)[:60]}'", low, rules)
+            return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]), "score": 3,
+                    "evidence": how, "prior": prior, "official_filing": True}
+    for r in rules.nse_subjects:
+        if r["match"] in low:
+            how = f"BSE text '{text[:80]}'" + (f" matched '{r['match']}'" if r["match"] else " (no specific rule)")
+            prior, how = _apply_phrases(r.get("prior"), how, low, rules)
+            return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]),
+                    "score": 3 if r["match"] else 1, "evidence": how, "prior": prior, "official_filing": True}
+    return {"category": "corporate_announcement", "sub": "other", "routine": False, "score": 1,
+            "evidence": "BSE announcement (no rule matched)", "prior": None, "official_filing": True}
+
+
 def nse_subject(summary: str | None) -> str:
     if summary and "|SUBJECT:" in summary:
         return summary.split("|SUBJECT:", 1)[1].strip()
@@ -119,19 +154,14 @@ def classify(source_id: str, title: str, summary: str | None, rules: Rules) -> d
                 return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]),
                         "score": 3 if r["match"] else 1, "evidence": how, "prior": prior, "official_filing": True}
     if source_id == "bse_announcements":
-        low = (summary or "").lower()
-        for r in rules.nse_subjects:
-            if r["match"] in low:
-                how = f"BSE summary '{(summary or '').strip()[:80]}'" + (
-                    f" matched '{r['match']}'" if r["match"] else " (no specific rule)"
-                )
-                prior = r.get("prior")
-                for ph in rules.nse_phrases:
-                    if ph["match"] in low:
-                        prior, how = ph["direction"], how + f"; phrase '{ph['match']}' -> {ph['direction']}"
-                        break
-                return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]),
-                        "score": 3 if r["match"] else 1, "evidence": how, "prior": prior, "official_filing": True}
+        return _bse_announcement(summary, rules)
+    if source_id == "bse_notices":
+        for r in rules.bse_notice_rules:
+            m = r["rx"].search(title or "")
+            if m:
+                how = f"BSE notice title matched '{m.group(0)}'" if m.group(0) else "BSE notice (default rule)"
+                return {"category": r["category"], "sub": r["sub"], "routine": bool(r["routine"]), "score": 1,
+                        "evidence": how}
     if source_id == "nse_financial_results":
         return {"category": "corporate_earnings", "sub": "results", "routine": False, "score": 3,
                 "evidence": "NSE financial results feed", "prior": None, "official_filing": True}
@@ -154,7 +184,7 @@ def classify(source_id: str, title: str, summary: str | None, rules: Rules) -> d
           else "no category keywords matched")
     if source_id in ("sebi_rss", "bse_notices") and best in ("other", "market_commentary"):
         default_ev = "SEBI feed (default category)" if source_id == "sebi_rss" else "BSE notices feed (default category)"
-        best, ev = "regulatory", default_ev
+        best, ev = "regulatory", default_ev   # bse_notices only reach here if bse_notice_rules is empty
     return {"category": best, "sub": None, "routine": False, "score": best_score, "evidence": ev}
 
 

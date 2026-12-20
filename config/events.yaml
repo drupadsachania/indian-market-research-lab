@@ -53,6 +53,28 @@ nse_subjects:
   - {match: "loss of share certificate", category: corporate_announcement, sub: statutory, routine: true}
   - {match: "", category: corporate_announcement, sub: other, routine: false}
 
+# BSE announcements (added 2026-12-20). BSE gives a free-text description, not NSE's "|SUBJECT:" line, so a
+# purpose clause ("meeting ... to consider the results") must not decide the category. Python regex,
+# case-insensitive, first match wins; no match falls through to nse_subjects on the same text, then
+# nse_phrases may set the direction.
+bse_announcement_rules:
+  - {match: 'newspaper (publication|advertisement)', category: corporate_announcement, sub: statutory, routine: true}
+  - {match: 'trading window', category: corporate_announcement, sub: statutory, routine: true}
+  - {match: 'meeting of the board of directors.{0,60}scheduled|board meeting intimation|intimation of (the )?board meeting', category: corporate_announcement, sub: board_intimation, routine: true}
+  - {match: 'analysts?\b|investors? (meet|group|conference|call)|meeting with (the )?investor', category: corporate_announcement, sub: investor_communication, routine: true}
+  - {match: 'postal ballot|scrutini[sz]er|voting results|general meeting|\b(egm|agm)\b', category: corporate_announcement, sub: shareholder_meeting, routine: true}
+  - {match: 'interest payment|payment of interest|redemption', category: corporate_announcement, sub: debt_servicing, routine: true}
+  - {match: 're-?constitution of ', category: corporate_announcement, sub: statutory, routine: true}
+  - {match: '(search|inspection)[^.]{0,200}\b(c?gst|income[- ]tax|enforcement directorate)\b', category: corporate_announcement, sub: material_issue, routine: false, prior: negative}
+  - {match: '\b(fine|penalty|penalties)\b.{0,40}\b(levied|imposed)\b|\b(levied|imposed)\b.{0,40}\b(fine|penalty|penalties)\b', category: corporate_announcement, sub: material_issue, routine: false, prior: negative}
+  - {match: 'preferential (issue|allotment)|rights? issue|convertible warrants|qualified institutions? placement|\bqip\b', category: corporate_announcement, sub: fund_raising, routine: false}
+
+# BSE exchange notices: the title is all the feed carries and the substance is in a PDF, with no company
+# named in the text, so every notice is routine (kept for the record, never scored or reviewed).
+bse_notice_rules:
+  - {match: 'surveillance|\b(asm|gsm|esm)\b|price band|unusual price movement', category: regulatory, sub: surveillance, routine: true}
+  - {match: '', category: regulatory, sub: exchange_notice, routine: true}
+
 # Publisher pages generated automatically from prices (not news): routine, never scored.
 publisher_noise: ['Share Price Highlights', 'Stock Price History', 'Share Price Live', 'Stock Price Today']
 

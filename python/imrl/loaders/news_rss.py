@@ -22,6 +22,9 @@ from imrl.storage import raw_path
 
 LOADER, VERSION = "news_rss", "1"
 IST = ZoneInfo("Asia/Kolkata")
+# Feeds whose RFC 822 dates say "GMT" but carry IST wall-clock time. Evidence (2026-12-20): BSE's
+# announcements feed was fetched at 19:04 IST with <lastBuildDate>Sun, 20 Dec 2026 19:04:02 GMT.
+IST_LABELLED_GMT = frozenset({"bse_notices"})
 SUMMARY_MAX = 1000
 _TAG = re.compile(r"<[^>]+>")
 _WS = re.compile(r"\s+")
@@ -34,9 +37,10 @@ def clean(text: str | None) -> str:
     return _WS.sub(" ", _TAG.sub(" ", t)).replace(" ", " ").strip()
 
 
-def parse_date(raw: str | None) -> tuple[datetime | None, str]:
+def parse_date(raw: str | None, *, ist_wall_clock: bool = False) -> tuple[datetime | None, str]:
     """-> (naive UTC datetime, precision). Formats seen: RFC 822 with offset (publishers),
-    '12-Nov-2026 21:09:08' (NSE, IST), '12 Nov, 2026 +0530' (SEBI, date only)."""
+    '12-Nov-2026 21:09:08' (NSE and BSE announcements, IST), '12 Nov, 2026 +0530' (SEBI, date only).
+    ist_wall_clock: read an RFC 822 time as IST whatever zone it is labelled with (IST_LABELLED_GMT)."""
     if not raw or not raw.strip():
         return None, "none"
     s = raw.strip()
@@ -49,7 +53,7 @@ def parse_date(raw: str | None) -> tuple[datetime | None, str]:
             pass
     try:
         d = parsedate_to_datetime(s)
-        if d.tzinfo is None:
+        if d.tzinfo is None or ist_wall_clock:
             d = d.replace(tzinfo=IST)
         return d.astimezone(timezone.utc).replace(tzinfo=None), "second"
     except (TypeError, ValueError):
@@ -89,7 +93,7 @@ def load_file(settings: Settings, con: duckdb.DuckDBPyConnection, file_id: str, 
         if key in seen:
             continue
         seen.add(key)
-        ts, prec = parse_date(it["pub"])
+        ts, prec = parse_date(it["pub"], ist_wall_clock=source_id in IST_LABELLED_GMT)
         rows.append([key, source_id, it["title"], it["summary"] or None, it["link"] or None, it["guid"] or None,
                      ts, prec, it["pub"] or None, retrieved, file_id, VERSION])
     con.execute("BEGIN")

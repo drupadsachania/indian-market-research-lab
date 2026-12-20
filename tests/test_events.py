@@ -420,3 +420,50 @@ def test_bse_announcements_and_notices_rules(settings, con, rules):
     ents = R.entities("bse_announcements", "Tata Consultancy Services Ltd (532540)", "Intimation", None, rules)
     assert ents == [("stock", "TCS", "Tata Consultancy Services Ltd (532540)", "bse_title_constituent")]
 
+
+
+def test_bse_free_text_rules_on_real_descriptions(rules):
+    """BSE descriptions seen on 2026-12-20: purpose words must not decide the category."""
+    cases = [
+        ("Newspaper Publication of Unaudited Standalone and Consolidated Financial Results for the quarter ended 30th September 2026.",
+         "statutory", True, None),
+        ("Minal Industries Ltdhas informed BSE that the meeting of the Board of Directors of the Company is scheduled on "
+         "24/12/2026 ,inter alia, to consider and approve the Un-Audited Financial Results", "board_intimation", True, None),
+        ("Complete Sports And Management India Ltdhas informed BSE that the meeting of the Board of Directors of the Company "
+         "is scheduled on 23/12/2026 ,inter alia, to consider and approve a scheme of amalgamation", "board_intimation", True, None),
+        ("Intimation of meeting with Investor Groups which is scheduled on December 23, 2026", "investor_communication", True, None),
+        ("Enclosed please find attached schedule of Analysts/ Investors meet to be held on December 23, 2026",
+         "investor_communication", True, None),
+        ("Outcome of Postal Ballot - Scrutinizer Report and Voting Results", "shareholder_meeting", True, None),
+        ("Submission of Intimation of EGM", "shareholder_meeting", True, None),
+        ("Interest payment made on 20-11-2026", "debt_servicing", True, None),
+        ("Attached herewith the intimation of re-constitution of Audit, NRC & SRC of Board of Directors of the Company.",
+         "statutory", True, None),
+        ("please be informed that inspection/search proceeding was initiated at APoB of the Company under Section 67 of "
+         "the CGST Act, 2017.", "material_issue", False, "negative"),
+        ("Board Excerpts on fine levied by the Exchange", "material_issue", False, "negative"),
+        ("Submission of Intimation of preferential issue of equity shares and convertible warrants.", "fund_raising", False, None),
+        ("Revision in Relevant Dates of Right Issue", "fund_raising", False, None),
+        ("Resignation of Mr. Rakesh Kumar Goel - Non-Executive Non-Independent Director", "management_change", False, None),
+        ("Bagging/Receiving of orders from utility.", "order_win", False, "positive"),
+        ("Please refer the enclosed file.", "other", False, None),
+        ("Revised outcome", "other", False, None),
+    ]
+    for text, sub, routine, prior in cases:
+        c = R.classify("bse_announcements", "Some Company Ltd (500001)", text, rules)
+        assert (c["sub"], c["routine"], c["prior"], c["official_filing"]) == (sub, routine, prior, True), text
+
+    for title, sub in [("Enhanced Surveillance Measure (ESM)", "surveillance"), ("CHANGES IN PRICE BAND", "surveillance"),
+                       ("Graded Surveillance Measure (GSM) - List of securities", "surveillance"),
+                       ("Daily Bulletin", "exchange_notice"), ("Listing of new Securities of APOLLO PIPES LIMITED.", "exchange_notice"),
+                       ("Clarification Received from Company on News Article", "exchange_notice")]:
+        c = R.classify("bse_notices", title, None, rules)
+        assert (c["category"], c["sub"], c["routine"]) == ("regulatory", sub, True), title
+
+
+def test_bse_notices_gmt_label_read_as_ist():
+    # BSE labels IST wall-clock times "GMT": 16:35 IST is 11:05 UTC.
+    assert news_rss.parse_date("Fri, 18 Dec 2026 16:35:21 GMT", ist_wall_clock=True) == (datetime(2026, 12, 18, 11, 5, 21), "second")
+    assert news_rss.parse_date("Fri, 18 Dec 2026 16:35:21 GMT") == (datetime(2026, 12, 18, 16, 35, 21), "second")
+    # BSE announcements use the NSE-style IST format and are unaffected
+    assert news_rss.parse_date("20-Dec-2026 18:30:44") == (datetime(2026, 12, 20, 13, 0, 44), "second")
