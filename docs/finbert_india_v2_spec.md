@@ -1,6 +1,8 @@
 # FinBERT-India-v2: Engineering & Validation Spec
 
-* Status: **v1.1, approved for implementation** (v1.0 was audited by Antigravity on 2026-12-20; its three flags are decided in §9). Owner of taxonomy, rubric, reward and gates: Claude (Opus 5.5).
+* Status: **v1.2, approved for implementation.** v1.0 was audited by Antigravity and its flags are decided in §9.
+  v1.1 was built in commit `35ec036` and reviewed in `docs/finbert_india_v2_review_2026-12-20.md`; the
+  amendments from that review are listed in §10. Owner of taxonomy, rubric, reward and gates: Claude (Opus 5.5).
 * Written 2026-12-20 from `storage/imrl.duckdb` (read-only) and the 48 archived review files in
   `storage/reviews/imported/`. Every number below marked *(measured)* was measured for this spec; Antigravity's
   exporter must re-derive each one and fail loudly on a mismatch above 2%.
@@ -130,10 +132,10 @@ L = 1.0·CE_T + 0.3·CE_C + 0.2·BCE_N + 0.5·BCE_V      (each term masked to ro
 | ID | Assertion |
 |---|---|
 | L1 | Split by `events.session_date`: train ≤ 2026-11-29, val 2026-11-30 to 12-06, test ≥ 2026-12-07. Rows with NULL `session_date` (13 *(measured)*) are dropped. |
-| L2 | **Same-story dedup:** a cluster is formed by text 5-gram Jaccard ≥ 0.8, or by the same company and subcategory within 3 sessions. Each cluster belongs to the split of its earliest member, and later members that fall in a later split are removed from that split's evaluation set. Report how many were removed. |
+| L2 | **Same-story dedup (amended v1.2).** It removes only *the same story* reported twice; recurring events and recurring boilerplate are separate items, and production will see them too. **Edge:** two items are linked only if their trading-session ordinals differ by **≤ 3** **and** either (a) their 5-gram Jaccard on lowercased `\w+` tokens of `text_raw` is ≥ 0.8, or (b) they share a company (a linked stock symbol, or the normalised NSE title) and `subcategory_v3`. No edge without the time condition. **Drop:** an item gets `dedup_dropped_from_eval = True` only if it has a **direct edge** to an item in an earlier split (train < val < test). Membership of a connected cluster is not enough. **Cluster id:** connected components of these time-bounded edges, used only as the bootstrap resampling unit. Report the drops per split. On the current data, expect single-digit holdout drops (the v1.1 build dropped 55; 2 of those were genuine). |
 | L3 | Every σ, turnover and return window ends strictly before `session_date`. Unit test: shifting any future return must not change any label. |
 | L4 | The active-mining pool and every teacher call use **train-period items only**. No val or test item is ever sent to the teacher. |
-| L5 | Temperatures, the decision rule and checkpoints are fitted on val only. The holdout is gold with `session_date ≥ 2026-12-07` **and** `reviewed_at_utc ≤ 2026-12-20 09:02:52` (610 items, through batch `20261220T090113_994027`). Its item_ids and gold labels are frozen to a SHA-256 manifest **before** the first holdout evaluation. Holdout scoring is a separate script, not a notebook cell. It refuses to run without the manifest and appends every run (candidate, time, metrics) to an append-only ledger. Each candidate is scored once. |
+| L5 | Temperatures, the decision rule and checkpoints are fitted on val only. The holdout is gold with `session_date ≥ 2026-12-07` **and** `reviewed_at_utc ≤ 2026-12-20 09:02:52` (610 items, through batch `20261220T090113_994027`). Its item_ids and gold labels are frozen to a SHA-256 manifest **before** the first holdout evaluation. Holdout scoring is a separate script, not a notebook cell. It refuses to run without the manifest and appends every run (candidate, time, metrics) to an append-only ledger. Each candidate is scored once. Each ledger row also records the SHA-256 of the predictions file and of every baseline predictions file. The scorer refuses a predictions hash already in the ledger, whatever the candidate is called. |
 | L6 | Report an **unseen-company** holdout slice (companies with no train item). |
 | L7 | Gold reviews created after the freeze cutoff never enter train, val or the holdout. Those with `session_date ≥ 2026-12-21` form the prospective set (§7). Those with an earlier `session_date` are unused. |
 | L8 | The exporter opens `imrl.duckdb` with `read_only=True`. If the file is locked (the scheduled `imrl news` run holds it at about 09:00 and 19:00 IST), it exits with a clear message and never copies or forces the file. |
@@ -266,19 +268,25 @@ and R can be retuned later without retraining.
 |---|---|
 | `Vansh180/FinBERT-India-v1` | 3-class; map labels by name. |
 | `ProsusAI/finbert` | 3-class; map labels by name. Use fresh inference, not the cached scores (to rule out version skew). |
-| v3 rules extractor | `events.direction` as stored. |
-| Non-text LR (Head V only) | Features: subcategory one-hot, routine flag, log prior-60d σ, log prior-20d turnover, weekday. Fitted on train. |
+| v3 rules extractor | `events.direction` as stored. It has no probabilities: it is scored on Macro-F1, `unclear` recall, sign-flip and payoff (using its label as the action), and it is left out of G5. |
+| Non-text LR (Head V only) | Features: subcategory one-hot, routine flag, log prior-60d σ, log prior-20d turnover, weekday. L2-regularised logistic regression, fitted on train eligible rows, with C chosen on val. G9's ΔAUROC CI is a **paired** clustered bootstrap (same resample for v2 and the LR). |
 
-To make the comparison fair for 3-class models: predict `unclear` when `max p < τ_b`, with τ_b tuned on val to
-maximise Macro-F1, and apply temperature scaling on val. The baselines get the same argmax-R rule for G6.
+**4-class adapter for the 3-class baselines (amended v1.2).** Fit a multinomial logistic regression on **val gold**
+that maps the baseline's three log-probabilities to the four tone classes. Use L2 regularisation, with C chosen by
+5-fold CV inside val, folds grouped by dedup cluster. Its output is the baseline's `p_tone` for every metric:
+Macro-F1, ECE, Brier and the argmax-R payoff. It is the "fit on val" step that §6 requires, and it gives the
+baselines honest, calibrated probabilities. Do not use hand-built `unclear` mass (the v1.1 `clip(1 − max_p/τ, 0.55, 1)`
+construction). τ_b (the `max p < τ` abstention threshold tuned on val) is still computed and reported as a
+diagnostic, but no gate uses it.
 
 ---
 
 ## 7. Go / No-Go gates
 
 All gates are measured on the **frozen holdout gold** (§L5) and reported overall, for NSE and for RSS. CIs come
-from 2,000 bootstrap resamples stratified by source and clustered by dedup cluster. With about 550 holdout
-items, the Macro-F1 95% CI half-width is roughly ±0.04, so small deltas are tested for non-inferiority rather than superiority.
+from 2,000 bootstrap resamples stratified by source and clustered by dedup cluster (L2 components). Every delta
+CI is **paired**: candidate and comparator are scored on the same resample. With 610 holdout items, the Macro-F1 95% CI
+half-width is roughly ±0.04, so small deltas are tested for non-inferiority rather than superiority.
 
 ### Phase 1: required for any promotion
 
@@ -290,7 +298,7 @@ items, the Macro-F1 95% CI half-width is roughly ±0.04, so small deltas are tes
 | G4 | `negative` recall, RSS | ≥ 0.70 |
 | G5 | Calibration (tone) | top-label ECE (15 equal-mass bins) ≤ 0.05; multiclass Brier < every baseline's |
 | G6 | Mean payoff under R (§5) | > 0 and ≥ the best baseline |
-| G7 | Robustness | RSS Macro-F1 ≥ ProsusAI's RSS Macro-F1; unseen-company slice Macro-F1 ≥ overall − 0.07 |
+| G7 | Robustness | RSS Macro-F1 ≥ ProsusAI's RSS Macro-F1. Unseen-company slice (L6): always reported, but gated (Macro-F1 ≥ overall − 0.07) only when the slice has **≥ 100** eval items. The current holdout has 28, so the gate is informational for v2. |
 | G8 | Head N (sanity) | PR-AUC vs the regex ≥ 0.97; export the 50 largest disagreements to the review queue |
 | G9 | Head V (separate switch) | evaluated only once the holdout has ≥ 100 positive eligible rows (needs `returns_daily` backfilled well past 2026-12-11). AUROC ≥ 0.60 **and** ΔAUROC ≥ +0.02 over the non-text LR, with CI lower bound > 0. Until then, or on failure, **ship with Head V outputs suppressed**. This does not block tone promotion. |
 | G10 | Head C | accuracy against gold category ≥ the v3 extractor's accuracy on the same items |
@@ -360,3 +368,33 @@ Follow-ups outside this spec, for the user to decide:
 1. Add a random stratum (for example 10 random non-routine items per batch) to `imrl review-export`, so that future gold is not only materiality-first (F9).
 2. Backfill `returns_daily` past 2026-12-11 so G9 can be evaluated.
 3. Sending headlines and summaries to Gemini departs from the 2026-11-12 "no paid API" decision for interpretation, and it passes publisher text to a third party. This is your call; nothing in Phase 1 depends on it.
+
+---
+
+## 10. Amendments in v1.2 (2026-12-20, after review of commit 35ec036)
+
+| # | Section | Change | Why |
+|---|---|---|---|
+| A1 | L2 | Edges are time-bounded (≤ 3 sessions) for **both** rules. Drop only on a direct edge to an earlier split. Cluster id = time-bounded components. | The v1.1 wording allowed chaining. The build dropped 55 holdout items, and 53 of them were separate later events (35 order-win positives). |
+| A2 | L5 | The ledger stores predictions-file SHA-256s and refuses a repeated hash. | Renaming a candidate could otherwise re-score the same predictions unseen. |
+| A3 | §6 | Baselines get a val-fitted multinomial LR adapter from 3 to 4 classes. The hand-built `unclear` mass is removed. The v3-rules baseline is left out of G5. The Head V LR is specified, with a paired CI. | The v1.1 adapter invented probabilities, which distorted G5/G6 in v2's favour. |
+| A4 | §7 | Every delta CI is paired. Holdout size is updated to 610. | Unpaired CIs on deltas are too wide and can flip the gate. |
+| A5 | G7 | The unseen-company slice gates only at n ≥ 100 (currently 28). | 28 items cannot support a gate. |
+
+**Required build fixes that need no spec change** (details in the review file):
+* Notebook: pin `pandas>=2.2,<3`; cast the stripped columns to `object` before nulling them; no `is False` identity checks.
+* Phase 2 teacher request (§4.1):
+  * send the full preamble with every request;
+  * send `HEADLINE: {title}` and `SUMMARY: {summary}` as separate fields;
+  * include the few-shot exemplars;
+  * log all four answers and the raw response (§9 Flag 3, conditions 3 and 5).
+* Phase 2 has not been run. Before any teacher call it needs the qualification loop and gate, the isotonic `w(x)`, §4.2 mining with diversity caps and §4.3 distillation.
+* G9: implement the non-text LR. Remove the hard-coded `0.0` deltas.
+* Tests to add:
+  * the same company and subcategory 20 sessions apart, across splits, is **not** dropped;
+  * identical boilerplate 10 sessions apart is **not** linked;
+  * a renamed candidate with a repeated predictions hash is refused;
+  * the baseline adapter's probabilities sum to 1 and are fitted only on val.
+
+**After the fixes:** regenerate the export. The manifest hash will change from `76e5dad2…50c7bc`. Then confirm that
+the audit counts are unchanged (L2 does not affect them) and record the new hash in this section before any holdout scoring.
