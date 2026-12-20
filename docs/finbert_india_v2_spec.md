@@ -1,8 +1,9 @@
 # FinBERT-India-v2: Engineering & Validation Spec
 
-* Status: **v1.2, approved for implementation.** v1.0 was audited by Antigravity and its flags are decided in §9.
+* Status: **v1.3, approved for implementation.** v1.0 was audited by Antigravity and its flags are decided in §9.
   v1.1 was built in commit `35ec036` and reviewed in `docs/finbert_india_v2_review_2026-12-20.md`; the
-  amendments from that review are listed in §10. Owner of taxonomy, rubric, reward and gates: Claude (Opus 5.5).
+  amendments from that review are listed in §10. v1.3 (§11) follows Colab run 1 and adds a val-gate preview, a
+  holdout budget, run provenance and a calibration check. Owner of taxonomy, rubric, reward and gates: Claude (Opus 5.5).
 * Written 2026-12-20 from `storage/imrl.duckdb` (read-only) and the 48 archived review files in
   `storage/reviews/imported/`. Every number below marked *(measured)* was measured for this spec; Antigravity's
   exporter must re-derive each one and fail loudly on a mismatch above 2%.
@@ -67,7 +68,7 @@ RSS-only disagreement term in active mining (§4.2).
 ```
 NSE filings:  "[SRC: nse_announcements] [CO] — {summary with every occurrence of the company name replaced by [CO]}"
 All others:   "[SRC: {source_id}] {title} — {summary}"
-max_length = 192, truncation = "only_first"; log the truncation rate per source (expected < 1%).
+max_length = 256 (v1.3; run 1 used 192), truncation = "only_first"; log the truncation rate per source (expected < 1%).
 ```
 
 The `[CO]` mask stops the model memorising frequent filers over six weeks of data. Plain-text tags are used;
@@ -122,7 +123,7 @@ L = 1.0·CE_T + 0.3·CE_C + 0.2·BCE_N + 0.5·BCE_V      (each term masked to ro
   "optimizer": "AdamW", "weight_decay": 0.01, "warmup_ratio": 0.06, "scheduler": "linear",
   "seeds": [13, 42, 7],
   "checkpoint_selection": "max val tone Macro-F1 (gold, 4-class)",
-  "calibration": "per-head temperature scaling fitted on val only",
+  "calibration": "per-head temperature scaling fitted on val only, on float64 logits; must pass the B4 check (§11)",
   "report": "all three seeds (mean ± sd); promote the best val seed"
 }
 ```
@@ -139,6 +140,8 @@ L = 1.0·CE_T + 0.3·CE_C + 0.2·BCE_N + 0.5·BCE_V      (each term masked to ro
 | L6 | Report an **unseen-company** holdout slice (companies with no train item). |
 | L7 | Gold reviews created after the freeze cutoff never enter train, val or the holdout. Those with `session_date ≥ 2026-12-21` form the prospective set (§7). Those with an earlier `session_date` are unused. |
 | L8 | The exporter opens `imrl.duckdb` with `read_only=True`. If the file is locked (the scheduled `imrl news` run holds it at about 09:00 and 19:00 IST), it exits with a clear message and never copies or forces the file. |
+| L9 | **Val-gate preview (v1.3).** A candidate may be scored on the holdout only if its val report shows it passing G1–G6, G8 and G10 and the RSS part of G7, on val eval gold (non-dropped), computed with `v2_metrics` against the same baselines. The scorer refuses a candidate without a passing val report. Passing on val is necessary, not sufficient: val was also used to choose the epoch and seed. |
+| L10 | **Holdout budget (v1.3).** At most **3** candidates may ever be scored on this holdout (manifest `e3ae5e06…`). The scorer refuses a 4th. After that, promotion evidence comes only from the prospective set (§7). Used so far: 0. |
 
 ---
 
@@ -405,3 +408,53 @@ the audit counts are unchanged (L2 does not affect them) and record the new hash
   * Audit counts unchanged (`13 / 70 / 1,697 / 506 / 610 / 1,182 / 142 / 1,467 / 137`, `audit_verified: true`)
   * L2 dedup: `13,179` clusters, `1,286` dropped total (`16` val gold, `2` test gold; down from `34` / `55`)
   * L6 unseen-company holdout gold: `29` items (`< 100`, informational per G7)
+
+---
+
+## 11. Amendments in v1.3 (2026-12-20, after Colab run 1)
+
+### Run 1 record (Phase 1, max_length 192, manifest `e3ae5e06…`)
+
+* Training worked. Val tone Macro-F1 by seed (best epoch): 13 → 0.781, 42 → **0.785**, 7 → 0.779 (mean 0.782 ± 0.003). Best seed: 42 (epoch 5).
+* **Calibration failed silently.** All four temperatures were exactly 1.0. The logits were float32, so L-BFGS-B's finite-difference step changed nothing and the optimizer stopped at the starting point after 0 iterations (reproduced locally). Fixed in commit `d2d8fd3` (cast to float64, bounded scalar search).
+* **`preds_phase1_best.parquet` from run 1 is invalid and must never be scored.** It is uncalibrated, and its provenance is not recorded.
+* Val gate preview for seed 42. These are argmax metrics, so recalibration will not change them:
+
+  | Gate | Run 1 (val) | Required | |
+  |---|---|---|---|
+  | G1 Macro-F1 | 0.785 | ≥ 0.717 (v3 rules) + 0.08 = 0.797 | **fail (−0.012)** |
+  | G2 `unclear` recall | 0.804 | ≥ 0.75 (NSE ≥ 0.80 not yet reported) | pass so far |
+  | G3 sign-flip | 5.3% | ≤ 3% and ≤ best baseline (v1: 2.6%) | **fail** |
+  | G6 payoff | 0.340 | ≥ best baseline (v3 rules: 0.234) | pass (recheck once calibrated) |
+
+  Val baselines: v3 rules 0.717 Macro-F1, FinBERT-India-v1 0.576, ProsusAI 0.561.
+
+### Amendments
+
+| # | Section | Change | Why |
+|---|---|---|---|
+| B1 | L9 | Val-gate preview required before any holdout scoring. | Run 1 already fails G1 and G3 on val; scoring it would spend a holdout look to learn nothing. |
+| B2 | L10 | Holdout budget: at most 3 scored candidates on this manifest. | Every look at the holdout feeds later choices. A hard cap keeps the final number honest. |
+| B3 | L5 | Each predictions file has a sidecar `<file>.provenance.json` containing `run_id`, `manifest_sha256`, the notebook git commit, seed and epoch, the checkpoint SHA-256, all temperatures, `max_length` and `created_at_utc`. The scorer refuses a file without a sidecar whose `manifest_sha256` matches. The val report records the same fields. | Run 1's predictions could not be tied to a dataset or a code version. |
+| B4 | §3 | Calibration check: fit on float64 logits; log the val NLL at T = 1 and at the fitted T. Abort if any fitted T is within 1e-3 of a search bound, or is exactly 1.0 (a real fit almost never lands there). | It would have caught run 1's silent failure. |
+| B5 | §1.4 | `max_length = 256` for new candidates. | Run 1 truncated 5.5% of `bs_markets` and 2.5% of `sebi_rss` texts at 192. |
+| B6 | §9 | Run outputs go to `storage/finbert_v2/runs/<run_id>/`, for example `run1_seed42`. `finbert_v2_colab/` in the repo root is gitignored. | Prediction data must never be committed. |
+
+### Decisions on G1 and the rules baseline (Claude)
+
+* **G1 and G3 stay as written.** Relaxing a gate after seeing that a candidate misses it is moving the goalposts.
+* **Known bias, recorded:** the reviewer was shown the v3 machine direction before labelling, so the v3 rules baseline's
+  agreement with gold is inflated by anchoring. That makes G1 harder than true merit would; it does not make it unfair to v2.
+* **The v3 rules direction must not be a model input.** Because the gold labels are anchored on it, feeding it in would make the G1 comparison circular.
+* Follow-up outside this spec: a blind review stratum, where `imrl review-export` hides the machine direction for a random 20% of items, so future gold is not anchored.
+
+### Order of next candidates (all selection on val; holdout only per L9 and L10)
+
+1. **Run 1 recalibrated**: no retraining. Re-run from cell 6 on the seed-42 checkpoint to get calibrated predictions and the full val report (including NSE `unclear` recall, ECE and Brier, and the sign-flip list). Claude reviews the val sign flips. This candidate is expected to fail L9 and will not be scored.
+2. **Phase 2** (§4), once the §4.0 teacher qualification passes. It starts from the seed-42 Phase 1 checkpoint.
+3. **Phase 1.1** only if Phase 2 also fails L9. Permitted changes, chosen on val:
+   * `max_length` 256 (B5);
+   * up to 8 epochs with early stopping on val;
+   * fixes for error classes identified in the sign-flip review.
+
+   No new input features.
