@@ -1,5 +1,26 @@
 # Development log
 
+## 2026-12-20: BSE feeds, BSE classification rules and BSE notice timestamps
+
+* **New sources:** `bse_announcements` and `bse_notices` (RSS, official). They arrived with the FinBERT-India-v2
+  merge (`009f71b`) and were first fetched at 19:04 IST.
+* **Problem:** BSE announcements carry a free-text description, not NSE's `|SUBJECT:` line. Matching NSE
+  subject substrings let purpose words decide the category ("newspaper publication of ... results" became
+  `results`; a board meeting "to consider ... amalgamation" became `merger`), and 19 of 31 fell into `other`.
+  Every BSE exchange notice was a non-routine `regulatory` event, although its substance is in a PDF.
+* **`bse_announcement_rules` / `bse_notice_rules` (`config/events.yaml`):** ordered regexes checked before
+  `nse_subjects`. `other` drops to 4 (all attachment-only). All notices are routine (`surveillance` or
+  `exchange_notice`). Tax searches and exchange penalties get a negative prior.
+* **Timestamps:** BSE labels IST wall-clock time "GMT" (the announcements feed fetched at 19:04 IST said
+  `lastBuildDate ... 19:04:02 GMT`). `news_rss` now reads `bse_notices` RFC 822 dates as IST. Announcements
+  use the NSE-style format and were already right.
+* **Extractor version not bumped:** the change only touches BSE sources, so all NSE, SEBI and publisher
+  interpretations are unchanged. Bumping to v4 would re-extract about 25,000 items and detach the event reviews.
+* **Database correction (one-off):** 34 `bse_notices` timestamps were shifted by −5h30. The 62 unreviewed BSE
+  v3 events (and their 15 entity links) were deleted and re-derived with `imrl news`. The 3 BSE items already
+  reviewed by the 19:08 scheduled run keep their original events, so their reviews still describe what was judged.
+* **Tests:** two new BSE tests built from the day's real descriptions. 181 passed under `pytest -W error`.
+
 ## 2026-12-15: bonus/split ex-date returns adjusted (returns-v2, breadth-v2, listings-v3)
 
 * **Problem:** NSE's published previous close is almost never adjusted on bonus/split ex-dates. The
