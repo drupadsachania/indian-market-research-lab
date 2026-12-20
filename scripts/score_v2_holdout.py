@@ -77,11 +77,26 @@ def _load_dataset_rows(dataset_path: Path) -> list[dict[str, Any]]:
         con.close()
 
 
-def _existing_ledger_entries(ledger_path: Path) -> tuple[set[str], set[str]]:
+MAX_HOLDOUT_CANDIDATES = 3
+REQUIRED_PROVENANCE_FIELDS: tuple[str, ...] = (
+    "run_id",
+    "manifest_sha256",
+    "notebook_git_commit",
+    "seed",
+    "epoch",
+    "checkpoint_sha256",
+    "temperatures",
+    "max_length",
+    "created_at_utc",
+)
+
+
+def _existing_ledger_entries(ledger_path: Path, manifest_sha: str) -> tuple[set[str], set[str], int]:
     if not ledger_path.exists():
-        return set(), set()
+        return set(), set(), 0
     cands: set[str] = set()
     hashes: set[str] = set()
+    manifest_count = 0
     for line in ledger_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -89,7 +104,9 @@ def _existing_ledger_entries(ledger_path: Path) -> tuple[set[str], set[str]]:
         cands.add(str(obj["candidate"]))
         if obj.get("predictions_sha256"):
             hashes.add(str(obj["predictions_sha256"]))
-    return cands, hashes
+        if str(obj.get("manifest_sha256", "")) == manifest_sha:
+            manifest_count += 1
+    return cands, hashes, manifest_count
 
 
 def score_holdout(
@@ -100,6 +117,8 @@ def score_holdout(
     candidate: str,
     ledger_path: Path,
     out_dir: Path,
+    val_report_path: Path,
+    provenance_path: Path | None = None,
     baseline_paths: dict[str, Path] | None = None,
     phase1_preds_path: Path | None = None,
     teacher_qualified: bool = False,
@@ -109,17 +128,48 @@ def score_holdout(
     if not predictions_path.exists():
         raise FileNotFoundError(f"Predictions file not found: {predictions_path}")
 
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_sha = str(manifest["manifest_sha256"])
+
+    # L5 provenance sidecar check (B3)
+    prov_path = provenance_path or Path(f"{predictions_path}.provenance.json")
+    if not prov_path.exists():
+        raise HoldoutGateError(f"Refusing to run: provenance sidecar missing at {prov_path} (L5/B3).")
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    missing_prov = [f for f in REQUIRED_PROVENANCE_FIELDS if f not in provenance or provenance[f] is None]
+    if missing_prov:
+        raise HoldoutGateError(f"Refusing to run: provenance sidecar missing fields {missing_prov} (L5/B3).")
+    if str(provenance["manifest_sha256"]) != manifest_sha:
+        raise HoldoutGateError(
+            f"Refusing to run: provenance manifest_sha256 ({provenance['manifest_sha256']}) != manifest ({manifest_sha})."
+        )
+
+    # L9 val-gate preview check (B1)
+    if not val_report_path.exists():
+        raise HoldoutGateError(f"Refusing to run: val report missing at {val_report_path} (L9/B1).")
+    val_report = json.loads(val_report_path.read_text(encoding="utf-8"))
+    if str(val_report.get("manifest_sha256", "")) != manifest_sha:
+        raise HoldoutGateError(
+            f"Refusing to run: val report manifest_sha256 ({val_report.get('manifest_sha256')}) != manifest ({manifest_sha})."
+        )
+    if not bool(val_report.get("val_gate_preview", {}).get("l9_passed")):
+        raise HoldoutGateError(
+            f"Refusing to run: candidate '{candidate}' failed L9 val-gate preview in {val_report_path}."
+        )
+    val_report_sha256 = hashlib.sha256(val_report_path.read_bytes()).hexdigest()
+
     predictions_sha256 = hashlib.sha256(predictions_path.read_bytes()).hexdigest()
-    existing_cands, existing_hashes = _existing_ledger_entries(ledger_path)
+    existing_cands, existing_hashes, manifest_run_count = _existing_ledger_entries(ledger_path, manifest_sha)
+    if manifest_run_count >= MAX_HOLDOUT_CANDIDATES:
+        raise HoldoutGateError(
+            f"Refusing to run: holdout budget exhausted ({manifest_run_count}/{MAX_HOLDOUT_CANDIDATES} candidates scored on manifest {manifest_sha[:12]}...) (L10/B2)."
+        )
     if candidate in existing_cands:
         raise HoldoutGateError(f"Refusing to run: candidate '{candidate}' already scored in {ledger_path} (L5).")
     if predictions_sha256 in existing_hashes:
         raise HoldoutGateError(
             f"Refusing to run: predictions SHA-256 '{predictions_sha256[:12]}...' already scored in {ledger_path} (L5)."
         )
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest_sha = str(manifest["manifest_sha256"])
 
     all_rows = _load_dataset_rows(dataset_path)
     holdout_gold_all = [r for r in all_rows if r["split"] == "test" and r["gold_direction"] is not None]
@@ -315,6 +365,8 @@ def score_holdout(
         "candidate": candidate,
         "predictions_sha256": predictions_sha256,
         "baseline_predictions_sha256": baseline_predictions_sha256,
+        "val_report_sha256": val_report_sha256,
+        "provenance": provenance,
         "scored_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "manifest_sha256": manifest_sha,
         "n_holdout_gold_total": len(holdout_gold_all),
@@ -347,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate", type=str, required=True, help="Unique candidate name (scored once)")
     parser.add_argument("--ledger", type=Path, required=True, help="Append-only holdout_ledger.jsonl")
     parser.add_argument("--out-dir", type=Path, required=True, help="Directory for auxiliary gate outputs")
+    parser.add_argument("--val-report", type=Path, required=True, help="Passing val report JSON (L9)")
+    parser.add_argument("--provenance", type=Path, default=None, help="Optional provenance JSON (defaults to <predictions>.provenance.json)")
     parser.add_argument(
         "--baseline",
         action="append",
@@ -373,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
             candidate=args.candidate,
             ledger_path=args.ledger,
             out_dir=args.out_dir,
+            val_report_path=args.val_report,
+            provenance_path=args.provenance,
             baseline_paths=baselines,
             phase1_preds_path=args.phase1_preds,
             teacher_qualified=args.teacher_qualified,

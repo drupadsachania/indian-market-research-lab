@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable, Sequence
 
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 
 from imrl.events import association, review
 
@@ -36,15 +36,26 @@ def sigmoid(logits: np.ndarray) -> np.ndarray:
     return np.where(logits >= 0, 1.0 / (1.0 + np.exp(-logits)), np.exp(logits) / (1.0 + np.exp(logits)))
 
 
-def fit_temperature(logits: np.ndarray, labels: np.ndarray, *, binary: bool = False) -> float:
-    """Fit post-hoc temperature scaling scalar T > 0 on validation logits only."""
+class CalibrationCheckError(RuntimeError):
+    """Raised when temperature scaling fails the v1.3 B4 check (T==1.0 or near bound)."""
+
+
+def fit_temperature_checked(
+    logits: np.ndarray,
+    labels: np.ndarray,
+    *,
+    binary: bool = False,
+    log_bounds: tuple[float, float] = (-2.5, 2.5),
+    bound_tol: float = 1e-3,
+) -> dict[str, float]:
+    """Fit post-hoc temperature scaling on float64 logits with B4 sanity checks."""
     logits = np.asarray(logits, dtype=np.float64)
     labels = np.asarray(labels, dtype=np.int64)
     if len(labels) == 0:
-        return 1.0
+        raise CalibrationCheckError("Cannot fit temperature on empty validation slice.")
 
-    def nll(log_t: np.ndarray) -> float:
-        t = float(np.exp(log_t[0]))
+    def nll(log_t: float) -> float:
+        t = float(np.exp(log_t))
         scaled = logits / t
         if binary:
             p = np.clip(sigmoid(scaled), 1e-7, 1.0 - 1e-7)
@@ -52,8 +63,43 @@ def fit_temperature(logits: np.ndarray, labels: np.ndarray, *, binary: bool = Fa
         p = np.clip(softmax(scaled), 1e-7, 1.0)
         return float(-np.mean(np.log(p[np.arange(len(labels)), labels])))
 
-    res = minimize(nll, x0=np.array([0.0]), bounds=[(-2.5, 2.5)], method="L-BFGS-B")
-    return float(np.exp(res.x[0]))
+    nll_at_1 = nll(0.0)
+    res = minimize_scalar(nll, bounds=log_bounds, method="bounded")
+    log_t = float(res.x)
+    t_fit = float(np.exp(log_t))
+    nll_at_fitted = float(res.fun)
+
+    low_t = float(np.exp(log_bounds[0]))
+    high_t = float(np.exp(log_bounds[1]))
+    if abs(t_fit - 1.0) < 1e-12:
+        raise CalibrationCheckError(
+            f"B4 calibration check failed: fitted T is exactly 1.0 (nll_at_1={nll_at_1:.6f})."
+        )
+    if abs(t_fit - low_t) < bound_tol or abs(t_fit - high_t) < bound_tol:
+        raise CalibrationCheckError(
+            f"B4 calibration check failed: fitted T={t_fit:.6f} is within {bound_tol} of bounds [{low_t:.4f}, {high_t:.4f}]."
+        )
+    return {"temperature": t_fit, "nll_at_1": nll_at_1, "nll_at_fitted": nll_at_fitted}
+
+
+def fit_temperature(logits: np.ndarray, labels: np.ndarray, *, binary: bool = False) -> float:
+    """Fit post-hoc temperature scaling scalar T > 0 on validation float64 logits only."""
+    logits = np.asarray(logits, dtype=np.float64)
+    labels = np.asarray(labels, dtype=np.int64)
+    if len(labels) == 0:
+        return 1.0
+
+    def nll(log_t: float) -> float:
+        t = float(np.exp(log_t))
+        scaled = logits / t
+        if binary:
+            p = np.clip(sigmoid(scaled), 1e-7, 1.0 - 1e-7)
+            return float(-np.mean(labels * np.log(p) + (1 - labels) * np.log(1.0 - p)))
+        p = np.clip(softmax(scaled), 1e-7, 1.0)
+        return float(-np.mean(np.log(p[np.arange(len(labels)), labels])))
+
+    res = minimize_scalar(nll, bounds=(-2.5, 2.5), method="bounded")
+    return float(np.exp(res.x))
 
 
 def apply_temperature(logits: np.ndarray, temperature: float, *, binary: bool = False) -> np.ndarray:
@@ -596,6 +642,33 @@ def evaluate_phase1_gates(
     }
     tone_promoted = all([g1, g2, g3, g4, g5, g6, g7, g8, g10])
     return {"gates": gates, "phase1_promoted": tone_promoted}
+
+
+def evaluate_val_gate_preview(
+    val_cand_metrics: dict[str, Any],
+    val_baseline_metrics: dict[str, dict[str, Any]],
+    *,
+    deltas: dict[str, dict[str, float]],
+    head_n_pr_auc: float | None,
+    head_c_acc: float | None,
+    v3_cat_acc: float | None,
+) -> dict[str, Any]:
+    """Evaluate spec §3 L9 val-gate preview (G1-G6, G8, G10, and RSS part of G7)."""
+    res = evaluate_phase1_gates(
+        val_cand_metrics,
+        val_baseline_metrics,
+        deltas=deltas,
+        unseen_company_f1=None,
+        unseen_company_n=0,
+        head_n_pr_auc=head_n_pr_auc,
+        head_c_acc=head_c_acc,
+        v3_cat_acc=v3_cat_acc,
+        head_v_eval=None,
+    )
+    return {
+        "l9_passed": bool(res["phase1_promoted"]),
+        "gates": res["gates"],
+    }
 
 
 def evaluate_phase2_gates(

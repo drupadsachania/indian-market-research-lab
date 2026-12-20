@@ -316,7 +316,36 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
     man_path = out / "holdout_manifest.json"
     ledger_path = out / "holdout_ledger.jsonl"
 
-    # Build minimal valid predictions JSONL for all test items
+    # Build minimal valid predictions JSONL + provenance sidecars + passing L9 val report
+    manifest_sha = json.loads(man_path.read_text(encoding="utf-8"))["manifest_sha256"]
+
+    def _write_prov(p_path: Path, run_id: str) -> Path:
+        prov = {
+            "run_id": run_id,
+            "manifest_sha256": manifest_sha,
+            "notebook_git_commit": "fc016f4",
+            "seed": 42,
+            "epoch": 5,
+            "checkpoint_sha256": "abc123",
+            "temperatures": {"T_tone": 1.1, "T_cat": 1.0, "T_noise": 1.0, "T_vol": 1.0},
+            "max_length": 256,
+            "created_at_utc": "2026-12-20T16:00:00+00:00",
+        }
+        pp = Path(f"{p_path}.provenance.json")
+        pp.write_text(json.dumps(prov), encoding="utf-8")
+        return pp
+
+    val_rep_pass = tmp_path / "val_report_pass.json"
+    val_rep_pass.write_text(
+        json.dumps({"manifest_sha256": manifest_sha, "val_gate_preview": {"l9_passed": True}}),
+        encoding="utf-8",
+    )
+    val_rep_fail = tmp_path / "val_report_fail.json"
+    val_rep_fail.write_text(
+        json.dumps({"manifest_sha256": manifest_sha, "val_gate_preview": {"l9_passed": False}}),
+        encoding="utf-8",
+    )
+
     preds_path = tmp_path / "preds.jsonl"
     preds = [
         {"item_id": "ev_holdout", "p_tone": [0.85, 0.05, 0.05, 0.05], "p_cat": [1.0] + [0.0] * 12, "p_noise": 0.02, "p_volshock": 0.1},
@@ -325,7 +354,27 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
     ]
     preds_path.write_text("\n".join(json.dumps(p) for p in preds), encoding="utf-8")
 
-    # 1. Missing manifest -> refuses
+    # 1. Missing provenance sidecar -> refuses (B3)
+    with pytest.raises(svh.HoldoutGateError):
+        svh.score_holdout(
+            dataset_path=ds_path, manifest_path=man_path, predictions_path=preds_path,
+            candidate="cand_1", ledger_path=ledger_path, out_dir=out, val_report_path=val_rep_pass,
+        )
+    _write_prov(preds_path, "run_1")
+
+    # 1b. Failing or missing L9 val report -> refuses (B1/L9)
+    with pytest.raises(svh.HoldoutGateError):
+        svh.score_holdout(
+            dataset_path=ds_path, manifest_path=man_path, predictions_path=preds_path,
+            candidate="cand_1", ledger_path=ledger_path, out_dir=out, val_report_path=val_rep_fail,
+        )
+    with pytest.raises(svh.HoldoutGateError):
+        svh.score_holdout(
+            dataset_path=ds_path, manifest_path=man_path, predictions_path=preds_path,
+            candidate="cand_1", ledger_path=ledger_path, out_dir=out, val_report_path=tmp_path / "missing_val.json",
+        )
+
+    # 1c. Missing manifest -> refuses
     with pytest.raises(svh.HoldoutGateError):
         svh.score_holdout(
             dataset_path=ds_path,
@@ -334,6 +383,7 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
             candidate="cand_1",
             ledger_path=ledger_path,
             out_dir=out,
+            val_report_path=val_rep_pass,
         )
 
     # 2. Tampered manifest SHA -> refuses
@@ -349,6 +399,7 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
             candidate="cand_1",
             ledger_path=ledger_path,
             out_dir=out,
+            val_report_path=val_rep_pass,
         )
 
     # 3. Valid run -> succeeds, writes ledger & suppresses G9 (< 100 positives)
@@ -359,8 +410,11 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
         candidate="cand_1",
         ledger_path=ledger_path,
         out_dir=out,
+        val_report_path=val_rep_pass,
     )
     assert rec["phase1_gates"]["gates"]["G9_head_v_status"] == "SUPPRESSED_INSUFFICIENT_POSITIVES"
+    assert rec["provenance"]["run_id"] == "run_1"
+    assert "val_report_sha256" in rec
     assert ledger_path.exists()
     assert len(ledger_path.read_text(encoding="utf-8").splitlines()) == 1
 
@@ -373,6 +427,7 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
             candidate="cand_1",
             ledger_path=ledger_path,
             out_dir=out,
+            val_report_path=val_rep_pass,
         )
 
     # 5. Renamed candidate with identical predictions SHA-256 -> refuses (A2 / R6)
@@ -384,6 +439,7 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
             candidate="cand_1_renamed",
             ledger_path=ledger_path,
             out_dir=out,
+            val_report_path=val_rep_pass,
         )
 
     # 6. Baseline predictions hashes recorded in ledger & reusable across candidates (F2)
@@ -401,6 +457,7 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
         {"item_id": "ev_prosp", "p_tone": [0.1, 0.1, 0.1, 0.7], "p_cat": [1.0] + [0.0] * 12, "p_noise": 0.05, "p_volshock": 0.1},
     ]
     preds2_path.write_text("\n".join(json.dumps(p) for p in preds2), encoding="utf-8")
+    _write_prov(preds2_path, "run_2")
     import hashlib
     expected_base_sha = hashlib.sha256(base_preds_path.read_bytes()).hexdigest()
     rec2 = svh.score_holdout(
@@ -410,12 +467,14 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
         candidate="cand_2",
         ledger_path=ledger_path,
         out_dir=out,
+        val_report_path=val_rep_pass,
         baseline_paths={"prosus": base_preds_path},
     )
     assert rec2["baseline_predictions_sha256"] == {"prosus": expected_base_sha}
 
     preds3_path = tmp_path / "preds3.jsonl"
     preds3_path.write_text(preds2_path.read_text(encoding="utf-8").replace("0.90", "0.91").replace("0.04", "0.03"), encoding="utf-8")
+    _write_prov(preds3_path, "run_3")
     rec3 = svh.score_holdout(
         dataset_path=ds_path,
         manifest_path=man_path,
@@ -423,11 +482,27 @@ def test_l5_holdout_scorer_manifest_refusal_and_ledger(con, settings, tmp_path):
         candidate="cand_3",
         ledger_path=ledger_path,
         out_dir=out,
+        val_report_path=val_rep_pass,
         baseline_paths={"prosus": base_preds_path},
     )
     assert rec3["baseline_predictions_sha256"] == {"prosus": expected_base_sha}
     assert "predictions_sha256" in rec
     assert "v3_rules" in rec["baseline_metrics"]
+
+    # 7. L10 holdout budget: 4th candidate on same manifest -> refuses (B2)
+    preds4_path = tmp_path / "preds4.jsonl"
+    preds4_path.write_text(preds2_path.read_text(encoding="utf-8").replace("0.90", "0.92").replace("0.04", "0.02"), encoding="utf-8")
+    _write_prov(preds4_path, "run_4")
+    with pytest.raises(svh.HoldoutGateError, match="budget exhausted"):
+        svh.score_holdout(
+            dataset_path=ds_path,
+            manifest_path=man_path,
+            predictions_path=preds4_path,
+            candidate="cand_4",
+            ledger_path=ledger_path,
+            out_dir=out,
+            val_report_path=val_rep_pass,
+        )
 
 
 def test_l2_dedup_time_bounded_no_chaining_or_distant_drops():
@@ -515,7 +590,34 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     assert "SUMMARY: {summary}" in src_all
     assert "minimize_scalar" in src_all
     assert "phase1_val_report.md" in src_all
+    assert "MAX_LEN = 256" in src_all
+    assert "provenance.json" in src_all
+    assert "val_gate_preview" in src_all
+    assert "l9_passed" in src_all
+    assert "nll_at_1" in src_all
+    assert "RUN_DIR" in src_all
     assert "IsotonicRegression" in src_all
+
+
+def test_b4_calibration_check():
+    # Overconfident logits -> T > 1.0 and nll_at_fitted < nll_at_1
+    logits = np.array([
+        [6.0, 0.0, 0.0, 0.0],
+        [0.0, 6.0, 0.0, 0.0],
+        [6.0, 0.0, 0.0, 0.0],
+        [0.0, 6.0, 0.0, 0.0],
+        [5.0, 0.0, 0.0, 0.0],  # wrong confident prediction -> forces T > 1
+    ], dtype=np.float32)
+    labels = np.array([0, 1, 0, 1, 2], dtype=np.int64)
+    res = vm.fit_temperature_checked(logits, labels)
+    assert res["temperature"] > 1.01
+    assert res["nll_at_fitted"] < res["nll_at_1"]
+
+    # Perfectly separable logits -> hits lower bound exp(-2.5) -> CalibrationCheckError
+    easy_logits = np.array([[2.0, 0.0, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0]], dtype=np.float64)
+    easy_labels = np.array([0, 1], dtype=np.int64)
+    with pytest.raises(vm.CalibrationCheckError):
+        vm.fit_temperature_checked(easy_logits, easy_labels)
 
 
 def test_baseline_lr_adapter_g5_g7_and_head_v_lr():
