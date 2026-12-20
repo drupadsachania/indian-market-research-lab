@@ -158,7 +158,7 @@ def run(settings, con: duckdb.DuckDBPyConnection, limit: int | None = None) -> d
             evidence.append(f"FinBERT +{sent['positive']:.2f} -{sent['negative']:.2f} 0:{sent['neutral']:.2f}")
         smodel = ("skipped: routine filing" if cls["routine"] else item_models.get(k, model_desc))
         ev_rows.append([item_id, EXTRACTOR_VERSION, cls["category"], cls["sub"], ev_date,
-                        "announcement" if src.startswith("nse_") else "publication",
+                        "announcement" if src in ("nse_announcements", "nse_financial_results", "bse_announcements") else "publication",
                         session_for(ts, prec, sessions, last_session, hol), src,
                         rules.reliability.get(src, "secondary"),
                         sent["label"] if sent else None, sent["positive"] if sent else None,

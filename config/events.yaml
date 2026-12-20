@@ -3,7 +3,7 @@
 
 # Reliability is a property of the SOURCE, kept separate from interpretation confidence.
 source_reliability:
-  official: [nse_announcements, nse_financial_results, sebi_rss]
+  official: [nse_announcements, nse_financial_results, bse_announcements, bse_notices, sebi_rss]
   secondary: [et_markets, bs_markets, mint_markets, bl_markets]
 
 # NSE announcement subjects (text after "|SUBJECT:"), matched case-insensitively as substrings, first

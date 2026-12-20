@@ -314,6 +314,41 @@ sources:
     last_checked: 2026-11-12
     limitations: Secondary source. Latest ~60 items.
 
+  - id: bse_announcements
+    name: BSE corporate announcements (RSS)
+    owner: BSE
+    url: https://www.bseindia.com/data/xml/announcements.xml
+    method: rss_snapshot
+    group: news
+    expected_frequency: intraday
+    automatable: true
+    status: automatable
+    last_checked: 2026-12-20
+    limitations: No robots.txt published (returns home page), so fetch conservatively. Live rolling window (30 items), no historical backfill; dd-Mon-yyyy HH:MM:SS timestamps (IST); titles include trailing BSE scrip code '(540679)' and direct PDF links.
+
+  - id: bse_notices
+    name: BSE exchange notices (RSS)
+    owner: BSE
+    url: https://www.bseindia.com/data/xml/notices.xml
+    method: rss_snapshot
+    group: news
+    expected_frequency: daily
+    automatable: true
+    status: automatable
+    last_checked: 2026-12-20
+    limitations: No robots.txt published; fetch conservatively. Live rolling exchange notices feed.
+
+  - id: bse_announcements_api
+    name: BSE corporate announcements historical JSON API
+    owner: BSE
+    url: https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w
+    method: manual
+    expected_frequency: intraday
+    automatable: false
+    status: blocked
+    last_checked: 2026-12-20
+    limitations: Returns HTTP 403 Access Denied (Akamai WAF) to scripted requests. Do not circumvent. Use bse_announcements RSS for live prospective accumulation.
+
   - id: pib
     name: Press Information Bureau (government press releases)
     owner: Government of India

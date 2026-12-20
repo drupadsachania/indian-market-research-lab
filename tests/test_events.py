@@ -388,3 +388,35 @@ def test_sentiment_index_polarity_ewma_and_report(settings, con, rules):
     out = report.write(settings, con, session=days[5])
     text = out.read_text(encoding="utf-8")
     assert "## Daily news & filing sentiment time series" in text
+
+
+def test_bse_announcements_and_notices_rules(settings, con, rules):
+    bse_xml = b"""\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>
+    <item><title>Tata Consultancy Services Ltd (532540)</title>
+    <link>https://www.bseindia.com/xml-data/corpfiling/AttachLive/abc.pdf</link>
+    <scripcode>532540</scripcode>
+    <description>Intimation of Trading Window Closure period.</description>
+    <pubDate>20-Dec-2026 16:38:03</pubDate></item>
+    <item><title>Amco India Ltd-$ (530133)</title>
+    <link>https://www.bseindia.com/xml-data/corpfiling/AttachLive/def.pdf</link>
+    <scripcode>530133</scripcode>
+    <description>Please refer the enclosed file.</description>
+    <pubDate>20-Dec-2026 14:29:56</pubDate></item>
+    </channel></rss>"""
+    _raw(settings, con, "bse_announcements", bse_xml, datetime(2026, 12, 20, 12, 0), name="bse_ann.xml")
+    res = news_rss.load_pending(settings, con)
+    assert res[0]["status"] == "loaded" and res[0]["rows_inserted"] == 2
+
+    assert R.clean_bse_title("Amco India Ltd-$ (530133)") == "Amco India Ltd"
+    c_routine = R.classify("bse_announcements", "Tata Consultancy Services Ltd (532540)", "Intimation of Trading Window Closure period.", rules)
+    assert c_routine["routine"] is True and c_routine["official_filing"] is True
+    c_order = R.classify("bse_announcements", "TCS Ltd (532540)", "Bagging/Receiving of orders from utility.", rules)
+    assert (c_order["category"], c_order["sub"], c_order["prior"]) == ("corporate_announcement", "order_win", "positive")
+    c_att = R.classify("bse_announcements", "Amco India Ltd-$ (530133)", "Please refer the enclosed file.", rules)
+    assert c_att["official_filing"] is True and c_att["prior"] is None and c_att["routine"] is False
+    c_not = R.classify("bse_notices", "Daily Bulletin", "Exchange circular update", rules)
+    assert c_not["category"] == "regulatory"
+
+    ents = R.entities("bse_announcements", "Tata Consultancy Services Ltd (532540)", "Intimation", None, rules)
+    assert ents == [("stock", "TCS", "Tata Consultancy Services Ltd (532540)", "bse_title_constituent")]
+
