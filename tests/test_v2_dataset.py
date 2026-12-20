@@ -513,6 +513,8 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     assert "headline = '[CO]'" in src_all
     assert "HEADLINE: {headline}" in src_all
     assert "SUMMARY: {summary}" in src_all
+    assert "minimize_scalar" in src_all
+    assert "phase1_val_report.md" in src_all
     assert "IsotonicRegression" in src_all
 
 
