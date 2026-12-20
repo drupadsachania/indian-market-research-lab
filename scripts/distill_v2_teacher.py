@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import json
 import math
 import os
@@ -52,7 +53,9 @@ FEW_SHOT_EXEMPLARS = """Examples:
 4. SOURCE: nse_announcements | HEADLINE: [CO] | SUMMARY: Clarification sought by Exchange regarding spurt in volume; reply awaited. -> is_noise=no, is_systemic_event=no, polarity=unclear
 5. SOURCE: nse_announcements | HEADLINE: [CO] | SUMMARY: [CO] defaults on NCD interest payment; SEBI imposes penalty. -> is_noise=no, is_systemic_event=no, polarity=negative
 6. SOURCE: mint_markets | HEADLINE: Nifty ends flat as IT gains offset bank losses | SUMMARY: Benchmark indices consolidated with mixed sectoral cues. -> is_noise=no, is_systemic_event=yes, polarity=unclear
-7. SOURCE: et_markets | HEADLINE: RBI MPC holds repo rate steady at 6.5% | SUMMARY: Monetary Policy Committee voted 5-1 to keep policy rate and stance unchanged as expected. -> is_noise=no, is_systemic_event=yes, polarity=neutral"""
+7. SOURCE: et_markets | HEADLINE: RBI MPC holds repo rate steady at 6.5% | SUMMARY: Monetary Policy Committee voted 5-1 to keep policy rate and stance unchanged as expected. -> is_noise=no, is_systemic_event=yes, polarity=neutral
+8. SOURCE: nse_announcements | HEADLINE: [CO] | SUMMARY: [CO] has informed the Exchange about Bagging/Receiving of orders/contracts |SUBJECT: Bagging/Receiving of orders/contracts -> is_noise=no, is_systemic_event=no, polarity=positive
+9. SOURCE: mint_markets | HEADLINE: What the revised GST slabs mean for household goods | SUMMARY: An explainer on the new rate structure and the product categories it covers. -> is_noise=no, is_systemic_event=yes, polarity=neutral"""
 
 DECISION_QUESTIONS: dict[str, dict[str, Any]] = {
     "is_noise": {
@@ -75,11 +78,18 @@ DECISION_QUESTIONS: dict[str, dict[str, Any]] = {
     },
     "polarity": {
         "type": "choice",
-        "instructions": 'The tone of the news for the named entity (for systemic items, for Indian markets). RULE: if any figure or action that decides the tone is missing from the text, answer "unclear", never "neutral".',
+        "instructions": (
+            "The tone of the news for the named entity (for systemic items, for Indian markets). RULES: An action "
+            "whose direction is inherent keeps it when its size or value is missing (an order win is positive; a "
+            "default or penalty is negative). An action whose direction depends on its terms (acquisition, fund "
+            'raising, allotment, an unnamed rating action, results without figures) is "unclear" when the terms are '
+            'missing, never "neutral". Do not answer "unclear" merely because an item has no tone: a complete text '
+            'with no implication is "neutral".'
+        ),
         "criteria": {
-            "positive": "The text states something favourable: order win or letter of award, buyback, dividend, bonus, rating upgrade, stated profit growth, approval received; favourable data or policy.",
+            "positive": "The text states something favourable: order win or letter of award (also when the order value is not stated), buyback, dividend, bonus, rating upgrade, stated profit growth, approval received; favourable data or policy.",
             "negative": "Delay, default, penalty, rating downgrade, stated loss or decline, fraud, adverse ruling, suspension; unfavourable data or policy.",
-            "neutral": "The text is COMPLETE and has no favourable or unfavourable implication: ESOP allotment, capital infusion into its own wholly owned subsidiary, procedural timeline change, rating reaffirmed, scheduled meeting.",
+            "neutral": "The text is COMPLETE and has no favourable or unfavourable implication: ESOP allotment, incorporation of or capital infusion into its own subsidiary, procedural timeline change, rating reaffirmed, scheduled meeting; and informational items (explainers, watch-lists, data releases or reports) stated without a favourable or unfavourable reading.",
             "unclear": '(a) The deciding facts are not in the text: subject-line-only filings such as "Credit Rating", "Acquisition", "Allotment of Securities" without terms, results without figures, "update on earlier intimation" without the update, or exchange clarification or volume queries awaiting a reply; or (b) the text states both favourable and unfavourable drivers with no clear net tone.',
         },
     },
@@ -142,6 +152,16 @@ SCHEMA_5W1H: dict[str, Any] = {
         "rationale",
     ],
 }
+
+
+# Spec §4.0 (v1.4): the rubric version stamps every teacher call; cached answers are reused only under the same
+# version, and a report from another version cannot drive distillation.
+RUBRIC_VERSION = "v1.4"
+MAX_QUAL_ROUNDS = 2
+PROMPT_SHA256 = hashlib.sha256(
+    json.dumps([PREAMBLE, FEW_SHOT_EXEMPLARS, DECISION_QUESTIONS, SYSTEM_5W1H, SCHEMA_5W1H], sort_keys=True,
+               ensure_ascii=False).encode("utf-8")
+).hexdigest()
 
 
 class LeakageError(RuntimeError):
@@ -214,6 +234,8 @@ def parse_decision2_response(row: dict[str, Any], prompt: str, res: Any, sdk_ver
         "item_id": row["item_id"],
         "sdk_version": sdk_version,
         "model": "gemini-decision-2",
+        "rubric_version": RUBRIC_VERSION,
+        "prompt_sha256": PROMPT_SHA256,
         "dropped": dropped,
         "request": {"input": prompt, "questions": DECISION_QUESTIONS},
         "answers": {
@@ -249,6 +271,8 @@ def parse_5w1h_response(
         "item_id": row["item_id"],
         "sdk_version": sdk_version,
         "model": model_name,
+        "rubric_version": RUBRIC_VERSION,
+        "prompt_sha256": PROMPT_SHA256,
         "thinking_level": thinking_level,
         "request": {"input": prompt},
         "parsed": parsed,
@@ -375,7 +399,10 @@ def load_parquet_rows(dataset_path: Path, where_sql: str = "") -> list[dict[str,
     return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
-def load_jsonl_cache(path: Path, *, skip_dropped: bool = True) -> dict[str, dict[str, Any]]:
+def load_jsonl_cache(
+    path: Path, *, skip_dropped: bool = True, rubric_version: str | None = RUBRIC_VERSION
+) -> dict[str, dict[str, Any]]:
+    """Cached teacher answers for one rubric version (records without a version are pre-v1.4: v1.3)."""
     cache: dict[str, dict[str, Any]] = {}
     if not path.exists():
         return cache
@@ -385,8 +412,44 @@ def load_jsonl_cache(path: Path, *, skip_dropped: bool = True) -> dict[str, dict
         rec = json.loads(line)
         if skip_dropped and rec.get("dropped"):
             continue
+        if rubric_version is not None and rec.get("rubric_version", "v1.3") != rubric_version:
+            continue
         cache[rec["item_id"]] = rec
     return cache
+
+
+def all_sent_ids(*paths: Path, other_than_version: str | None = None) -> set[str]:
+    """Item ids ever sent to any teacher (spec §4.0 fresh-sample rule). With other_than_version, only ids sent
+    under a different rubric version, so an interrupted round under the current version resumes its own sample."""
+    out: set[str] = set()
+    for path in paths:
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    rec = json.loads(line)
+                    if other_than_version is None or rec.get("rubric_version", "v1.3") != other_than_version:
+                        out.add(rec["item_id"])
+    return out
+
+
+def load_qual_history(out_dir: Path, *logs: Path) -> list[dict[str, Any]]:
+    """Qualification rounds so far. A pre-v1.4 report without history counts as round 1 (rubric v1.3), with
+    every item already in the logs as its sample."""
+    hist_path = out_dir / "qualification_history.json"
+    if hist_path.exists():
+        return json.loads(hist_path.read_text(encoding="utf-8"))
+    rep_path = out_dir / "qualification_report.json"
+    if rep_path.exists():
+        rep = json.loads(rep_path.read_text(encoding="utf-8"))
+        return [{
+            "round": 1,
+            "rubric_version": rep.get("rubric_version", "v1.3"),
+            "prompt_sha256": rep.get("prompt_sha256"),
+            "passed": bool(rep.get("passed")),
+            "kappa": rep.get("kappa"),
+            "item_ids": sorted(all_sent_ids(*logs)),
+        }]
+    return []
 
 
 def _append_jsonl(path: Path, lock: threading.Lock, rec: dict[str, Any]) -> None:
@@ -436,12 +499,14 @@ def _run_batch(
     return cache
 
 
-def select_qualification_sample(train_gold: list[dict[str, Any]], per_class: int = 75, seed: int = 42) -> list[dict[str, Any]]:
+def select_qualification_sample(
+    train_gold: list[dict[str, Any]], per_class: int = 75, seed: int = 42, exclude_ids: set[str] | frozenset = frozenset()
+) -> list[dict[str, Any]]:
     assert_train_only(train_gold)
     rng = random.Random(seed)
     out: list[dict[str, Any]] = []
     for lbl in TONE_LABELS:
-        bucket = [r for r in train_gold if r.get("gold_direction") == lbl]
+        bucket = [r for r in train_gold if r.get("gold_direction") == lbl and r["item_id"] not in exclude_ids]
         bucket.sort(key=lambda r: str(r["item_id"]))
         if len(bucket) < per_class:
             raise ValueError(f"Qualification class {lbl!r} has only {len(bucket)} train gold items (< {per_class}).")
@@ -559,6 +624,8 @@ def evaluate_qualification(
         "head_c_acc": float(np.mean(cat_hits)) if cat_hits else None,
         "v3_cat_acc": float(np.mean(v3_cat_hits)) if v3_cat_hits else None,
         "passed": passed,
+        "rubric_version": RUBRIC_VERSION,
+        "prompt_sha256": PROMPT_SHA256,
     }
     return report, iso_model
 
@@ -674,17 +741,42 @@ def cmd_qualify(args: argparse.Namespace) -> int:
     d2_log = out_dir / "gemini_decision2_calls.jsonl"
     r_log = out_dir / "reasoning_5w1h_calls.jsonl"
 
+    hist_path = out_dir / "qualification_history.json"
+
     train_gold = load_parquet_rows(Path(args.dataset), "split = 'train' AND gold_direction IS NOT NULL")
-    qual_rows = select_qualification_sample(train_gold, per_class=args.per_class, seed=42)
+    history = load_qual_history(out_dir, d2_log, r_log)
+
+    if args.replay:
+        # Re-evaluate the latest round from its cached answers only; never calls the teacher.
+        if not history:
+            raise QualificationError("Nothing to replay: no qualification round has run.")
+        last = history[-1]
+        ids = set(last["item_ids"])
+        qual_rows = [r for r in train_gold if r["item_id"] in ids]
+        rubric = last["rubric_version"]
+        rnd = last["round"]
+    else:
+        rnd = len(history) + 1
+        if any(h["passed"] for h in history):
+            raise QualificationError(f"Round {history[-1]['round']} already passed; no further qualification is needed.")
+        if rnd > MAX_QUAL_ROUNDS:
+            raise QualificationError(f"Qualification failed {len(history)} time(s); spec §4.0 allows {MAX_QUAL_ROUNDS} rounds. Phase 2 stops.")
+        if history and history[-1]["rubric_version"] == RUBRIC_VERSION:
+            raise QualificationError(f"Round {rnd} needs a rubric change first: the last round already used {RUBRIC_VERSION}.")
+        exclude = {i for h in history for i in h["item_ids"]} | all_sent_ids(d2_log, r_log, other_than_version=RUBRIC_VERSION)
+        qual_rows = select_qualification_sample(train_gold, per_class=args.per_class, seed=41 + rnd, exclude_ids=exclude)
+        rubric = RUBRIC_VERSION
     assert_train_only(qual_rows)
 
-    d2_cache = load_jsonl_cache(d2_log)
-    r_cache = load_jsonl_cache(r_log, skip_dropped=False)
+    d2_cache = load_jsonl_cache(d2_log, rubric_version=rubric)
+    r_cache = load_jsonl_cache(r_log, skip_dropped=False, rubric_version=rubric)
 
     if args.dry_run:
         todo_d2 = sum(1 for r in qual_rows if r["item_id"] not in d2_cache) if args.mode in ("hybrid", "decision2") else 0
         todo_r = sum(1 for r in qual_rows if r["item_id"] not in r_cache) if args.mode in ("hybrid", "reasoning") else 0
-        print(f"DRY RUN qualify: n={len(qual_rows)}, mode={args.mode}, todo_d2={todo_d2}, todo_5w1h={todo_r}")
+        n_excl = 0 if args.replay else len(exclude)
+        print(f"DRY RUN qualify: round={rnd}, rubric={rubric}, n={len(qual_rows)}, excluded_already_used={n_excl}, "
+              f"mode={args.mode}, todo_d2={todo_d2}, todo_5w1h={todo_r}")
         return 0
 
     if not args.replay:
@@ -695,9 +787,17 @@ def cmd_qualify(args: argparse.Namespace) -> int:
             _run_batch(qual_rows, r_cache, r_log, call_5w1h, args.workers, "qual-5w1h")
 
     report, iso_model = evaluate_qualification(qual_rows, d2_cache, r_cache, args.mode)
+    report.update({"round": rnd, "rubric_version": rubric, "item_ids": sorted(r["item_id"] for r in qual_rows)})
+    if args.replay:
+        report["prompt_sha256"] = history[-1].get("prompt_sha256")
+    else:
+        history.append({k: report[k] for k in ("round", "rubric_version", "prompt_sha256", "passed", "kappa", "item_ids")})
+        hist_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+    (out_dir / f"qualification_report_round{rnd}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     (out_dir / "qualification_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     (out_dir / "isotonic_w_map.json").write_text(json.dumps(iso_model, indent=2), encoding="utf-8")
-    print("Qualification Report:", json.dumps(report, indent=2))
+    shown = {k: v for k, v in report.items() if k != "item_ids"}
+    print("Qualification Report:", json.dumps(shown, indent=2))
     if not report["passed"] and not args.allow_failed_qual:
         return 1
     return 0
@@ -722,6 +822,11 @@ def cmd_distill(args: argparse.Namespace) -> int:
         qual = json.loads(qual_path.read_text(encoding="utf-8"))
         if qual.get("manifest_sha256") != manifest_sha:
             raise QualificationError("Qualification manifest_sha256 does not match dataset.")
+        if qual.get("rubric_version") != RUBRIC_VERSION or qual.get("prompt_sha256") != PROMPT_SHA256:
+            raise QualificationError(
+                f"Qualification used rubric {qual.get('rubric_version')} / prompt {str(qual.get('prompt_sha256'))[:12]}, "
+                f"but this script is {RUBRIC_VERSION} / {PROMPT_SHA256[:12]}: re-qualify (spec §4.0)."
+            )
         if not qual.get("passed") and not args.allow_failed_qual:
             raise QualificationError("§4.0 teacher qualification failed; refusing to distill.")
 

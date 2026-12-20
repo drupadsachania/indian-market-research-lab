@@ -1,9 +1,11 @@
 # FinBERT-India-v2: Engineering & Validation Spec
 
-* Status: **v1.3, approved for implementation.** v1.0 was audited by Antigravity and its flags are decided in §9.
+* Status: **v1.4, approved for implementation.** v1.0 was audited by Antigravity and its flags are decided in §9.
   v1.1 was built in commit `35ec036` and reviewed in `docs/finbert_india_v2_review_2026-12-20.md`; the
   amendments from that review are listed in §10. v1.3 (§11) follows Colab run 1 and adds a val-gate preview, a
-  holdout budget, run provenance and a calibration check. Owner of taxonomy, rubric, reward and gates: Claude (Opus 5.5).
+  holdout budget, run provenance and a calibration check. v1.4 (§12) follows the failed first teacher
+  qualification: it states the rubric's precedence rule precisely and allows one re-qualification on a fresh sample.
+  Owner of taxonomy, rubric, reward and gates: Claude (Opus 5.5).
 * Written 2026-12-20 from `storage/imrl.duckdb` (read-only) and the 48 archived review files in
   `storage/reviews/imported/`. Every number below marked *(measured)* was measured for this spec; Antigravity's
   exporter must re-derive each one and fail loudly on a mismatch above 2%.
@@ -38,13 +40,17 @@ acquisitions):
 
 | Class | Rule (judged from the text only; not a price forecast) |
 |---|---|
-| `positive` | Text states something favourable for the named entity: order win or LoA, buyback, dividend, bonus, rating upgrade, stated profit growth, approval received; for macro items, favourable data or policy. |
+| `positive` | Text states something favourable for the named entity: order win or LoA (**also when its value is not stated**), buyback, dividend, bonus, rating upgrade, stated profit growth, approval received; for macro items, favourable data or policy. |
 | `negative` | Delay, default, penalty, rating downgrade, stated loss or decline, fraud, adverse ruling, suspension; for macro items, unfavourable data or policy. |
-| `neutral` | The text is **complete** and its content has no favourable or unfavourable implication: ESOP/ESPS allotment, capital infusion into the company's own wholly owned subsidiary, procedural timeline change, rating reaffirmed (stated), scheduled meeting. |
+| `neutral` | The text is **complete** and its content has no favourable or unfavourable implication: ESOP/ESPS allotment, incorporation of or capital infusion into the company's own subsidiary, procedural timeline change, rating reaffirmed (stated), scheduled meeting; and **informational items** (explainers, watch-lists, data releases or reports) stated without a favourable or unfavourable reading. |
 | `unclear` | (a) **info-absent**: the substance is not in the text, e.g. subject-line-only filings ("Credit Rating", "Acquisition", "Allotment of Securities" without terms, results without figures, "Update on earlier intimation" without the update), or exchange clarification and volume queries awaiting a response; or (b) **mixed**: the text states both favourable and unfavourable drivers with no clear net tone. |
 
-**Precedence:** if any figure or action that decides the tone is missing from the text, the label is
-`unclear`, never `neutral`. `neutral` requires a complete text.
+**Precedence (amended v1.4):** an action whose direction is **inherent** keeps that direction when its size or
+value is missing: an order win is positive, a default or penalty negative. An action whose direction **depends
+on its terms** (acquisition, fund raising, allotment, an unnamed rating action, results without figures) is
+`unclear` when the terms are missing, never `neutral`. A complete text with no implication is `neutral`:
+`unclear` is never used merely because an item has no tone. These rules state the convention the reviews
+already follow (369 of 371 reviewed NSE order-win filings are labelled `positive` *(measured)*); they do not relabel any gold.
 
 Derived column `unclear_reason ∈ {info_absent, mixed, other}` for gold `unclear` rows, assigned by regex on
 the review rationale (`attachment|not stated|does not (say|state)|no (terms|details)|subject only|awaited` → `info_absent`;
@@ -157,6 +163,13 @@ Run the teacher **blind** on 300 train-split gold items, stratified 75 per tone 
 Cohen's κ ≥ 0.60 on 4-class polarity; `unclear` recall ≥ 0.70; sign-flip rate (pos↔neg) ≤ 3%.
 Fit an isotonic map from teacher confidence to empirical accuracy on these 300 items; that map gives `w(x)` in §4.3.
 
+**Re-qualification (v1.4).** A failed qualification burns its sample: its items are now known and may not be
+used to judge a revised teacher. At most **one** re-qualification is allowed. It needs a rubric change written
+into this spec first, and runs on a fresh stratified sample (75 per class) that excludes **every item ever sent
+to the teacher**. If it fails, Phase 2 stops for v2. Each qualification report records its round, the rubric
+version, the SHA-256 of the exact prompt and question set, and the item ids. Cached teacher answers are reused
+only under the same rubric version. Distillation refuses a report whose rubric version differs from the script's.
+
 ### 4.1 Teacher instructions (exact text)
 
 ```text
@@ -183,17 +196,24 @@ regulation that applies to an entire sector. NO: company-specific items, includi
 
 Q3 polarity [positive | negative | neutral | unclear]
 The tone of the news for the named entity (for systemic items, for Indian markets).
-- positive: the text states something favourable: order win or letter of award, buyback, dividend, bonus,
-  rating upgrade, stated profit growth, approval received; favourable data or policy.
+- positive: the text states something favourable: order win or letter of award (also when the order value
+  is not stated), buyback, dividend, bonus, rating upgrade, stated profit growth, approval received;
+  favourable data or policy.
 - negative: delay, default, penalty, rating downgrade, stated loss or decline, fraud, adverse ruling,
   suspension; unfavourable data or policy.
-- neutral: the text is COMPLETE and has no favourable or unfavourable implication: ESOP allotment, capital
-  infusion into its own wholly owned subsidiary, procedural timeline change, rating reaffirmed, scheduled meeting.
+- neutral: the text is COMPLETE and has no favourable or unfavourable implication: ESOP allotment,
+  incorporation of or capital infusion into its own subsidiary, procedural timeline change, rating reaffirmed,
+  scheduled meeting; and informational items (explainers, watch-lists, data releases or reports) stated
+  without a favourable or unfavourable reading.
 - unclear: (a) the deciding facts are not in the text: subject-line-only filings such as "Credit Rating",
   "Acquisition", "Allotment of Securities" without terms, results without figures, "update on earlier
   intimation" without the update, or exchange clarification or volume queries awaiting a reply; or
   (b) the text states both favourable and unfavourable drivers with no clear net tone.
-RULE: if any figure or action that decides the tone is missing from the text, answer "unclear", never "neutral".
+RULES: An action whose direction is inherent keeps it when its size or value is missing (an order win is
+positive; a default or penalty is negative). An action whose direction depends on its terms (acquisition, fund
+raising, allotment, an unnamed rating action, results without figures) is "unclear" when the terms are missing,
+never "neutral". Do not answer "unclear" merely because an item has no tone: a complete text with no
+implication is "neutral".
 
 Q4 vol_impact [score 0..3]
 How likely is this news, as written, to cause an unusually large one-day move in the named stock (or in the
@@ -205,6 +225,8 @@ downgrade below investment grade, large M&A). If the text is info-absent, score 
 **Few-shot exemplars** (templated, no publisher text): include one each of order win → positive; "Credit Rating"
 subject only → unclear; ESOP allotment → neutral; exchange volume query awaiting response → unclear; stated
 default or penalty → negative; market wrap with offsetting drivers → unclear; RBI holds rate, text complete → neutral.
+v1.4 adds two: a subject-only order-win filing with no value → positive; an explainer with no favourable or
+unfavourable reading → neutral. Exemplars are synthetic; none may quote an item from any split.
 
 ### 4.2 Active mining (train-period, non-routine, unreviewed items only)
 
@@ -458,3 +480,30 @@ the audit counts are unchanged (L2 does not affect them) and record the new hash
    * fixes for error classes identified in the sign-flip review.
 
    No new input features.
+
+---
+
+## 12. Amendments in v1.4 (2026-12-20, after teacher qualification round 1)
+
+### Round 1 record (rubric v1.3, `gemini-decision-2`, `--mode decision2`, 300 train gold items, seed 42)
+
+* **Failed:** κ **0.551** (required ≥ 0.60). `unclear` recall 0.987 and sign-flip rate 1.3% passed. ECE 0.133 (informational). No answer was dropped.
+* The teacher chose `unclear` 157 times for 75 gold-unclear items; that explains 83 of its 101 errors:
+  * 25 gold-positive NSE order wins with no stated value, where the teacher put `unclear` at about 0.54–0.61;
+  * 34 gold-neutral items: complete RSS explainers, watch-lists and data reports, and NSE subsidiary incorporations;
+  * 18 gold-negative items, mostly RSS stories with mixed drivers.
+
+  It reversed polarity only 4 times.
+* **Cause:** the v1.3 wording of the precedence rule ("if any figure that decides the tone is missing, answer unclear")
+  read literally overrides the order-win example, and the `neutral` definition did not cover complete informational
+  items. The reviews themselves never followed that literal reading. Some disagreements are gold noise (a few "Allotment of
+  Securities" filings labelled `neutral` that this rubric calls `unclear`) or genuine judgment calls; those are not changed.
+
+### Amendments
+
+| # | Section | Change | Why |
+|---|---|---|---|
+| C1 | §1.1, §4.1 | Precedence rule split into inherent-direction actions (keep their direction without a value) and terms-dependent actions (`unclear` without terms). `neutral` explicitly covers complete informational items and subsidiary incorporation. `unclear` is not a default for "no tone". | States the review convention the v1.3 wording failed to express. |
+| C2 | §4.1 | Two synthetic exemplars added: subject-only order win → positive; explainer → neutral. | Shows the teacher both corrected boundaries. |
+| C3 | §4.0 | One re-qualification on a fresh sample that excludes every item ever sent to the teacher. Reports record round, rubric version, prompt hash and item ids. Cached answers are reused only under the same rubric version. A second failure ends Phase 2 for v2. | Round 1's items were read during diagnosis, so passing on them would prove nothing. |
+| C4 | §4.0 | `--allow-failed-qual` must not be used for any run whose outputs train a candidate. | The gate is not advisory. |

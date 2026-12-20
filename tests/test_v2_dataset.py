@@ -594,12 +594,16 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     assert "pandas>=2.2,<3" in src_all
     assert ".astype('object')" in src_all
     assert "is False" not in src_all
-    assert "Judge ONLY the text given below" in src_all
     assert "multi_class" not in src_all
     assert "scikit-learn>=1.5,<2" in src_all
-    assert "headline = '[CO]'" in src_all
-    assert "HEADLINE: {headline}" in src_all
-    assert "SUMMARY: {summary}" in src_all
+    # v1.4: the notebook never calls the teacher; the prompt lives only in scripts/distill_v2_teacher.py
+    assert "decisions.create" not in src_all and "query_teacher" not in src_all
+    assert "TEACHER_RUBRIC_VERSION = 'v1.4'" in src_all and "qual_rep.get('rubric_version')" in src_all
+    teacher_src = (nb_path.parent / "distill_v2_teacher.py").read_text(encoding="utf-8")
+    assert "Judge ONLY the text given below" in teacher_src
+    assert 'return "[CO]", summary' in teacher_src
+    assert 'f"HEADLINE: {headline}\\n"' in teacher_src and 'f"SUMMARY: {summary}\\n"' in teacher_src
+    assert 'RUBRIC_VERSION = "v1.4"' in teacher_src
     assert "minimize_scalar" in src_all
     assert "phase1_val_report.md" in src_all
     assert "phase2_val_report.md" in src_all

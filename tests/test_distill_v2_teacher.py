@@ -119,24 +119,40 @@ def test_5w1h_fusion_and_diversity_caps():
     assert "a3" in ids and "a4" not in ids  # <= 2 per company (TCS)
 
 
-def test_qualify_and_distill_replay_roundtrip(tmp_path):
+def _no_live_clients(monkeypatch):
+    def _fail(*_a, **_k):
+        raise AssertionError("the teacher must not be called: every answer is cached")
+    monkeypatch.setattr(dt, "_make_live_clients", lambda *a, **k: (_fail, _fail))
+
+
+def _perfect_d2(item_id: str, lbl: str, version: str | None = None) -> str:
+    tones = ("positive", "negative", "neutral", "unclear")
+    probs = {k: (0.85 if k == lbl else 0.05) for k in tones}
+    rec = {"item_id": item_id, "dropped": False, "answers": {"polarity": {"choice": lbl, "probabilities": probs}},
+           "rubric_version": version or dt.RUBRIC_VERSION}
+    if version == "v1.3":
+        del rec["rubric_version"]              # pre-v1.4 records carry no version
+    return json.dumps(rec)
+
+
+def test_qualify_and_distill_roundtrip_from_cache(tmp_path, monkeypatch):
     ds_path = tmp_path / "ds.parquet"
     out_dir = tmp_path / "teacher"
     out_dir.mkdir()
     _write_synthetic_parquet(ds_path)
+    _no_live_clients(monkeypatch)
 
     tones = ("positive", "negative", "neutral", "unclear")
     d2_lines, r_lines = [], []
     # Perfect teacher on g_0..g_7 + mined u_0..u_5
     for idx in range(8):
         lbl = tones[idx % 4]
-        probs = {k: (0.85 if k == lbl else 0.05) for k in tones}
-        d2_lines.append(json.dumps({"item_id": f"g_{idx}", "dropped": False, "answers": {"polarity": {"choice": lbl, "probabilities": probs}}}))
-        r_lines.append(json.dumps({"item_id": f"g_{idx}", "parsed": {"who": "Co", "what": "W", "when_where": "Today", "how_mechanism": "M", "deciding_terms_present": True, "has_offsetting_drivers": False, "category": "corporate_announcement", "polarity": lbl, "confidence": 0.9, "rationale": "ok"}}))
+        d2_lines.append(_perfect_d2(f"g_{idx}", lbl))
+        r_lines.append(json.dumps({"item_id": f"g_{idx}", "rubric_version": dt.RUBRIC_VERSION, "parsed": {"who": "Co", "what": "W", "when_where": "Today", "how_mechanism": "M", "deciding_terms_present": True, "has_offsetting_drivers": False, "category": "corporate_announcement", "polarity": lbl, "confidence": 0.9, "rationale": "ok"}}))
     for idx in range(6):
         probs = {"positive": 0.70, "negative": 0.10, "neutral": 0.10, "unclear": 0.10}
-        d2_lines.append(json.dumps({"item_id": f"u_{idx}", "dropped": False, "answers": {"polarity": {"choice": "positive", "probabilities": probs}}}))
-        r_lines.append(json.dumps({"item_id": f"u_{idx}", "parsed": {"who": "Co", "what": "W", "when_where": "Today", "how_mechanism": "M", "deciding_terms_present": True, "has_offsetting_drivers": False, "category": "corporate_announcement", "polarity": "positive", "confidence": 0.85, "rationale": "ok"}}))
+        d2_lines.append(json.dumps({"item_id": f"u_{idx}", "rubric_version": dt.RUBRIC_VERSION, "dropped": False, "answers": {"polarity": {"choice": "positive", "probabilities": probs}}}))
+        r_lines.append(json.dumps({"item_id": f"u_{idx}", "rubric_version": dt.RUBRIC_VERSION, "parsed": {"who": "Co", "what": "W", "when_where": "Today", "how_mechanism": "M", "deciding_terms_present": True, "has_offsetting_drivers": False, "category": "corporate_announcement", "polarity": "positive", "confidence": 0.85, "rationale": "ok"}}))
 
     (out_dir / "gemini_decision2_calls.jsonl").write_text("\n".join(d2_lines) + "\n", encoding="utf-8")
     (out_dir / "reasoning_5w1h_calls.jsonl").write_text("\n".join(r_lines) + "\n", encoding="utf-8")
@@ -144,11 +160,21 @@ def test_qualify_and_distill_replay_roundtrip(tmp_path):
     # Distill before qualify -> refuses
     with pytest.raises(dt.QualificationError):
         dt.main(["distill", "--replay", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
+    # Replay before any round -> refuses
+    with pytest.raises(dt.QualificationError, match="Nothing to replay"):
+        dt.main(["qualify", "--replay", "--per-class", "2", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
 
-    rc = dt.main(["qualify", "--replay", "--per-class", "2", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
+    rc = dt.main(["qualify", "--per-class", "2", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
     assert rc == 0
     qual = json.loads((out_dir / "qualification_report.json").read_text(encoding="utf-8"))
     assert qual["passed"] is True and qual["kappa"] == 1.0
+    assert (qual["round"], qual["rubric_version"], qual["prompt_sha256"]) == (1, dt.RUBRIC_VERSION, dt.PROMPT_SHA256)
+    # Replay re-evaluates round 1 without calls and without adding a round
+    assert dt.main(["qualify", "--replay", "--per-class", "2", "--dataset", str(ds_path), "--out-dir", str(out_dir)]) == 0
+    assert len(json.loads((out_dir / "qualification_history.json").read_text(encoding="utf-8"))) == 1
+    # A passed round needs no further qualification
+    with pytest.raises(dt.QualificationError, match="already passed"):
+        dt.main(["qualify", "--per-class", "2", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
 
     rc2 = dt.main(["distill", "--replay", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
     assert rc2 == 0
@@ -158,6 +184,64 @@ def test_qualify_and_distill_replay_roundtrip(tmp_path):
     exported_ids = {r[0] for r in con.execute(f"SELECT item_id FROM read_parquet('{pq.as_posix()}')").fetchall()}
     assert exported_ids.issubset({f"u_{i}" for i in range(6)})
     assert "v_0" not in exported_ids
+
+
+def test_fresh_round_excludes_burned_sample_and_caps_rounds(tmp_path, monkeypatch, capsys):
+    """Spec v1.4 §4.0: a failed v1.3 round burns its items; round 2 draws only unseen items; no round 3."""
+    ds_path = tmp_path / "ds.parquet"
+    out_dir = tmp_path / "teacher"
+    out_dir.mkdir()
+    _write_synthetic_parquet(ds_path)
+    tones = ("positive", "negative", "neutral", "unclear")
+    # Round 1 under v1.3 (no history file, no version field): one item per class, failed
+    burned = [f"g_{i}" for i in range(4)]
+    (out_dir / "gemini_decision2_calls.jsonl").write_text(
+        "\n".join(_perfect_d2(i, "unclear", "v1.3") for i in burned) + "\n", encoding="utf-8")
+    (out_dir / "qualification_report.json").write_text(json.dumps(
+        {"manifest_sha256": "m_sha_test", "passed": False, "kappa": 0.1}), encoding="utf-8")
+
+    # v1.3 answers are never reused under v1.4
+    assert dt.load_jsonl_cache(out_dir / "gemini_decision2_calls.jsonl") == {}
+    assert set(dt.load_jsonl_cache(out_dir / "gemini_decision2_calls.jsonl", rubric_version="v1.3")) == set(burned)
+
+    assert dt.main(["qualify", "--mode", "decision2", "--per-class", "1", "--dry-run",
+                    "--dataset", str(ds_path), "--out-dir", str(out_dir)]) == 0
+    assert "round=2, rubric=v1.4, n=4, excluded_already_used=4" in capsys.readouterr().out
+
+    gold = {f"g_{i}": tones[i % 4] for i in range(8)}
+    def fake_d2(row):
+        return json.loads(_perfect_d2(row["item_id"], gold[row["item_id"]]))
+    monkeypatch.setattr(dt, "_make_live_clients", lambda *a, **k: (fake_d2, None))
+    assert dt.main(["qualify", "--mode", "decision2", "--per-class", "1",
+                    "--dataset", str(ds_path), "--out-dir", str(out_dir)]) == 0
+    hist = json.loads((out_dir / "qualification_history.json").read_text(encoding="utf-8"))
+    assert [h["round"] for h in hist] == [1, 2] and hist[0]["rubric_version"] == "v1.3"
+    assert set(hist[1]["item_ids"]) == {f"g_{i}" for i in range(4, 8)}      # disjoint from the burned sample
+    assert hist[1]["passed"] is True
+
+    # Distillation accepts only a report from the current rubric and prompt
+    rep = json.loads((out_dir / "qualification_report.json").read_text(encoding="utf-8"))
+    rep["rubric_version"] = "v1.3"
+    (out_dir / "qualification_report.json").write_text(json.dumps(rep), encoding="utf-8")
+    (out_dir / "isotonic_w_map.json").write_text(json.dumps({"x": [0.0, 1.0], "y": [0.5, 0.5]}), encoding="utf-8")
+    with pytest.raises(dt.QualificationError, match="re-qualify"):
+        dt.main(["distill", "--replay", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
+
+
+def test_failed_round_without_rubric_change_and_third_round_refused(tmp_path):
+    ds_path = tmp_path / "ds.parquet"
+    out_dir = tmp_path / "teacher"
+    out_dir.mkdir()
+    _write_synthetic_parquet(ds_path)
+    base = {"prompt_sha256": "x", "passed": False, "kappa": 0.4, "item_ids": ["g_0"]}
+    hist = out_dir / "qualification_history.json"
+    hist.write_text(json.dumps([{**base, "round": 1, "rubric_version": dt.RUBRIC_VERSION}]), encoding="utf-8")
+    with pytest.raises(dt.QualificationError, match="needs a rubric change"):
+        dt.main(["qualify", "--per-class", "1", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
+    hist.write_text(json.dumps([{**base, "round": 1, "rubric_version": "v1.3"},
+                                {**base, "round": 2, "rubric_version": "v1.4"}]), encoding="utf-8")
+    with pytest.raises(dt.QualificationError, match="Phase 2 stops"):
+        dt.main(["qualify", "--per-class", "1", "--dataset", str(ds_path), "--out-dir", str(out_dir)])
 
 
 def test_load_env_file_precedence_quotes_and_comments(tmp_path, monkeypatch):
