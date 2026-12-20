@@ -1,22 +1,31 @@
 """Daily market breadth over NSE main-board equities (series EQ, ISIN INE*).
 
-Advance/decline is judged against the exchange's PUBLISHED previous close, so split/bonus ex-dates
-don't register as declines. When both bhavcopy formats exist for a date (only 5 Jul 2024), UDiFF
-is used. Securities that didn't trade aren't in the bhavcopy and aren't counted."""
+Advance/decline is judged against the exchange's PUBLISHED previous close. NSE rarely adjusts that on
+bonus/split ex-dates, so where returns_daily holds a corporate-action-adjusted base (`ca_factor`), that
+base is used instead and the ex-date doesn't register as a decline. When both bhavcopy formats exist
+for a date (only 5 Jul 2024), UDiFF is used. Securities that didn't trade aren't in the bhavcopy and
+aren't counted."""
 from __future__ import annotations
 
 import duckdb
 
-METHOD_VERSION = "breadth-v1"
+METHOD_VERSION = "breadth-v2"
 
 
 def build(con: duckdb.DuckDBPyConnection) -> int:
+    has_adj = con.execute("""SELECT count(*) FROM information_schema.columns
+                             WHERE table_name = 'returns_daily' AND column_name = 'ca_factor'""").fetchone()[0] > 0
+    prev = "coalesce(r.base_close, e.prev_close_published)" if has_adj else "e.prev_close_published"
+    adj_join = ("""LEFT JOIN (SELECT instrument_id, obs_date, source_id, base_close FROM returns_daily
+                              WHERE ca_factor IS NOT NULL) r USING (instrument_id, obs_date, source_id)"""
+                if has_adj else "")
     con.execute(f"""
         CREATE OR REPLACE TABLE breadth_daily AS
         WITH eq AS (
-            SELECT e.obs_date, e.source_id, p.close, e.prev_close_published AS prev
+            SELECT e.obs_date, e.source_id, p.close, {prev} AS prev
             FROM cm_bar_extras e
             JOIN price_bars p USING (instrument_id, obs_date, source_id)
+            {adj_join}
             WHERE e.series = 'EQ' AND e.isin LIKE 'INE%' AND e.prev_close_published > 0),
         pick AS (  -- one source per date, preferring UDiFF
             SELECT obs_date, CASE WHEN bool_or(source_id = 'nse_cm_bhavcopy') THEN 'nse_cm_bhavcopy'

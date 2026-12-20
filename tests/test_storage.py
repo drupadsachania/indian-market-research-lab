@@ -25,7 +25,7 @@ def test_archive_never_overwrites_different_content(settings, con, monkeypatch):
     path = storage.raw_path(settings, con, fid)
     # simulate an unregistered file sitting at the destination with different bytes
     con.execute("DELETE FROM raw_files")
-    os.chmod(path, stat.S_IWRITE)
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     path.write_bytes(b"tampered")
     try:
         storage.archive_raw(settings, con, source_id="s", data=b"one", original_name="a.txt",

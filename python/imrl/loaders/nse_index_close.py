@@ -24,11 +24,41 @@ SOURCE_ID = "nse_index_close"
 REQUIRED_COLUMNS = ["Index Name", "Index Date", "Open Index Value", "High Index Value",
                     "Low Index Value", "Closing Index Value", "Volume", "Turnover (Rs. Cr.)"]
 VALUE_COLS = ["open", "high", "low", "close", "volume", "turnover"]
+VALUATION_COLS = [("P/E", "PE", "ratio"), ("P/B", "PB", "ratio"), ("Div Yield", "DIV_YIELD", "pct")]
 
 
 def _num(col: str) -> str:
     # NSE writes '-' for not-applicable values (e.g. India VIX volume) -> NULL
     return f"TRY_CAST(NULLIF(trim(r.\"{col}\"), '-') AS DOUBLE)"
+
+
+def _insert_valuations(con: duckdb.DuckDBPyConnection, table: str, cols: list[str],
+                       obs_date, retrieved, file_id: str, processing_version: str) -> None:
+    parts = []
+    for csv_col, suffix, unit in VALUATION_COLS:
+        if csv_col in cols:
+            val_expr = _num(csv_col)
+            parts.append(f"""
+                SELECT i.instrument_id || ':{suffix}' AS series_id,
+                       m.obs_date, m.obs_date AS vintage,
+                       {val_expr} AS value, '{unit}' AS unit,
+                       '{SOURCE_ID}' AS source_id, 'daily' AS frequency,
+                       NULL::TIMESTAMP AS published_at_utc,
+                       m.retrieved_at_utc, 'validated' AS quality_status,
+                       m.raw_file_id, m.processing_version
+                FROM {table} r
+                CROSS JOIN meta m
+                JOIN instruments i ON i.source_id = '{SOURCE_ID}' AND i.source_symbol = trim(r."Index Name")
+                WHERE {val_expr} IS NOT NULL""")
+    if not parts:
+        return
+    sql = (
+        "INSERT OR IGNORE INTO observations "
+        "WITH meta AS (SELECT ?::DATE AS obs_date, ?::TIMESTAMP AS retrieved_at_utc, "
+        "? AS raw_file_id, ? AS processing_version) "
+        + " UNION ALL ".join(parts)
+    )
+    con.execute(sql, [obs_date, retrieved, file_id, processing_version])
 
 
 def _reject(con, file_id, run_id, issues, counts, detail):
@@ -137,6 +167,7 @@ def load_file(settings: Settings, con: duckdb.DuckDBPyConnection, file_id: str,
                                      THEN 'flagged' ELSE 'validated' END AS quality_status)
             FROM nic_stg s ANTI JOIN price_bars p USING (instrument_id, obs_date, source_id)""",
                     [sorted(flagged)])
+        _insert_valuations(con, "nic_raw", cols, obs_date, retrieved, file_id, settings.processing_version)
         counts["rows_inserted"] = counts["rows_mapped"] - counts["rows_existing"]
         save_issues(con, issues + file_issues, run_id)
         _ledger(con, file_id, run_id, "loaded", counts,
@@ -162,3 +193,49 @@ def pending_files(con: duckdb.DuckDBPyConnection) -> list[str]:
 
 def load_pending(settings: Settings, con: duckdb.DuckDBPyConnection, run_id: str | None = None) -> list[dict]:
     return [load_file(settings, con, fid, run_id) for fid in pending_files(con)]
+
+
+def backfill_valuations(settings: Settings, con: duckdb.DuckDBPyConnection) -> int:
+    """Idempotently populate observations (P/E, P/B, Div Yield) for already-loaded nse_index_close files."""
+    pending = con.execute("""
+        SELECT r.file_id,
+               max(l.obs_date) AS obs_date,
+               e.target_date,
+               r.retrieved_at_utc
+        FROM raw_files r
+        JOIN file_loads l ON l.raw_file_id = r.file_id AND l.loader = ? AND l.status = 'loaded'
+        LEFT JOIN (SELECT file_id, max(target_date) AS target_date
+                   FROM fetch_events WHERE outcome = 'archived' GROUP BY 1) e
+          ON e.file_id = r.file_id
+        WHERE r.source_id = ?
+          AND coalesce(l.obs_date, e.target_date) IS NOT NULL
+          AND coalesce(l.obs_date, e.target_date) NOT IN (
+              SELECT DISTINCT obs_date FROM observations WHERE source_id = ?
+          )
+        GROUP BY r.file_id, e.target_date, r.retrieved_at_utc
+        ORDER BY coalesce(max(l.obs_date), e.target_date)
+    """, [LOADER, SOURCE_ID, SOURCE_ID]).fetchall()
+    if not pending:
+        return 0
+    before = con.execute("SELECT count(*) FROM observations WHERE source_id = ?", [SOURCE_ID]).fetchone()[0]
+    for file_id, obs_date, target_date, retrieved in pending:
+        path = raw_path(settings, con, file_id).as_posix()
+        con.execute(f"CREATE OR REPLACE TEMP TABLE nic_bf AS "
+                    f"SELECT * FROM read_csv('{path}', header = true, all_varchar = true)")
+        cols = [r[0] for r in con.execute("DESCRIBE nic_bf").fetchall()]
+        if not any(c in cols for c, _, _ in VALUATION_COLS):
+            continue
+        if obs_date is None:
+            dates = [r[0] for r in con.execute(
+                "SELECT DISTINCT try_strptime(\"Index Date\", '%d-%m-%Y')::DATE FROM nic_bf").fetchall()]
+            obs_date = dates[0] if len(dates) == 1 else None
+            if target_date is not None and obs_date != target_date:
+                swapped = [r[0] for r in con.execute(
+                    "SELECT DISTINCT try_strptime(\"Index Date\", '%m-%d-%Y')::DATE FROM nic_bf").fetchall()]
+                if swapped == [target_date]:
+                    obs_date = target_date
+        if obs_date is None:
+            continue
+        _insert_valuations(con, "nic_bf", cols, obs_date, retrieved, file_id, settings.processing_version)
+    after = con.execute("SELECT count(*) FROM observations WHERE source_id = ?", [SOURCE_ID]).fetchone()[0]
+    return after - before

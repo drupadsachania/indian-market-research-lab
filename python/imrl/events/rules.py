@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from imrl.config import load_yaml
 
 _NSE_LINK_SYMBOL = re.compile(r"/corporate/([A-Z0-9&\-]+?)_\d{6,}")
-_LEGAL = re.compile(r"\b(limited|ltd\.?|ltd|pvt|private)\b", re.I)
+_LEGAL = re.compile(r"\b(limited|ltd\.?|pvt\.?|private|co\.?)\b", re.I)
 _PUNCT = re.compile(r"[^a-z0-9& ]+")
 
 
@@ -41,10 +41,15 @@ class Rules:
     def load(cls, settings, con=None) -> "Rules":
         c = load_yaml(settings.config_dir / "events.yaml")
         rel = {s: k for k, ids in c["source_reliability"].items() for s in ids}
+        sent_cfg = {
+            **c["sentiment"],
+            "macro_categories": c.get("macro_categories", []),
+            "macro_tone_rules": c.get("macro_tone_rules", {}),
+        }
         r = cls(rel, c["nse_subjects"], {k: _kw_regex(v) for k, v in c["categories"].items()},
                 {k: _kw_regex(v) for k, v in c["sector_keywords"].items()},
                 {k: _kw_regex(v) for k, v in c["macro_keywords"].items()},
-                sentiment=c["sentiment"], industry_to_sector=c["industry_to_sector"],
+                sentiment=sent_cfg, industry_to_sector=c["industry_to_sector"],
                 noise=re.compile("|".join(c.get("publisher_noise", [])), re.I) if c.get("publisher_noise") else None,
                 nse_phrases=c.get("nse_phrases", []))
         if con is not None:
@@ -111,6 +116,9 @@ def classify(source_id: str, title: str, summary: str | None, rules: Rules) -> d
     if rules.noise is not None and rules.noise.search(title):
         return {"category": "market_commentary", "sub": "auto_generated", "routine": True, "score": 1,
                 "evidence": f"publisher auto-generated page ('{rules.noise.search(title).group(0)}')"}
+    if re.search(r"\b(demerg\w*|spin[- ]?off)\b", f"{title} {summary or ''}", re.I):
+        return {"category": "corporate_announcement", "sub": "demerger", "routine": False, "score": 3,
+                "evidence": "demerger/spin-off rule"}
     best, best_score, hits_by = "other", 0, {}
     for cat, rx in rules.categories.items():           # dict order = tie-break priority
         th = rx.findall(title)

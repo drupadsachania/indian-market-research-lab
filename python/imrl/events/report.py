@@ -57,6 +57,21 @@ def write(settings, con: duckdb.DuckDBPyConnection, session=None):
                       "AND sentiment_model LIKE 'skipped%'", [session, V])[0][0]
     L.append(f"\nRoutine filings and auto-generated pages this session (not scored): {routine:,}.")
 
+    has_idx = _q(con, "SELECT count(*) FROM information_schema.tables WHERE table_name = 'news_sentiment_daily'")[0][0] > 0
+    if has_idx:
+        idx_rows = _q(con, """
+            SELECT session_date, n_non_routine, n_pos, n_neg, net_polarity, ewma_polarity_5d,
+                   macro_polarity, corporate_polarity, news_vol_z
+            FROM news_sentiment_daily ORDER BY session_date DESC LIMIT 10
+        """)
+        if idx_rows:
+            L += ["", "## Daily news & filing sentiment time series", "",
+                  "| Session | Non-routine | + | - | Net polarity | 5d EWMA | Macro polarity | Corp polarity | Vol z |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+            for sd, nr, np_, ng_, netp, ew, macp, crpp, vz in idx_rows:
+                vz_s = "–" if vz is None else f"{vz:+.2f}"
+                L.append(f"| {sd} | {nr} | {np_} | {ng_} | {netp:+.2f} | {ew:+.2f} | {macp:+.2f} | {crpp:+.2f} | {vz_s} |")
+
     L += ["", "## Notable events (high-confidence, or official with an identified company)", ""]
     rows = _q(con, """
         SELECT e.category, e.direction, e.interpretation_confidence, e.source_reliability, n.source_id, n.title,

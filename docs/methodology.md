@@ -44,9 +44,23 @@ make an instrument look one day staler than it is. Status is `fresh`, `stale` (l
 All outputs are derived tables rebuilt from `price_bars` on every run (`returns_daily`,
 `stats_stylized`, `snapshot_indices`, `breadth_daily`), plus a Markdown report in `storage/reports/analytics/`.
 
-* **Returns:** consecutive sessions of the same source only. Bhavcopy securities use NSE's
-  *published* previous close (adjusted on split/bonus ex-dates). Days where it differs from our stored
-  close by more than 0.1% are marked `prev_close_adjusted` (corporate-action candidates).
+* **Returns (`returns-v2`):** consecutive sessions of the same source only. Bhavcopy securities use
+  NSE's *published* previous close. Days where it differs from our stored close by more than 0.1% are
+  marked `prev_close_adjusted`.
+  * **Bonus and split ex-dates:** NSE almost never adjusts the published previous close on these days
+    (checked 2026-11-17: 1 of 271 ex-dates). So on the ex-date the base is multiplied by the action's
+    price factor, from `corporate_action_sightings` (NSE PR archive, Nov 2021 onward):
+    * bonus a:b (a new shares for every b held) → b/(a+b);
+    * face-value split or consolidation from X to Y → Y/X.
+
+    The factor is stored in `ca_factor`. It is not applied when the published previous close already
+    reflects it (within 2%), or when the sightings for that day disagree on the ratio.
+  * **Flagged returns:** a return stays `flagged` if, after adjustment, it is still a > 35% log move
+    within a day of a bonus/split sighting (an unparsed ratio or a shifted ex-date), or a > 60% log move
+    anywhere.
+  * **Limitation:** ex-dates before Nov 2021 have no sightings, so they are not adjusted. The large
+    ones are caught by the 60% rule; smaller bonuses before then are not.
+  * **Breadth and new-listing returns** use the same adjusted base on ex-dates.
 * **Stylized facts** (Cont 2001) for equity and G-Sec indices, windows 1y/3y/5y/10y/full with
   minimum samples (200/600/1000/2000/250): annualised mean and volatility (×252, √252), skew and excess
   kurtosis (bias-corrected), Jarque-Bera, ACF lag 1 of r, ACF lags 1 and 20 of |r|, Ljung-Box Q(10)
@@ -56,8 +70,9 @@ All outputs are derived tables rebuilt from `price_bars` on every run (`returns_
   the first 20 squared returns), drawdowns on closing levels, 50/200-session averages, and 1-year
   performance relative to Nifty 50. Computed on the latest unbroken run of data only, so stray early
   appearances in NSE files are excluded.
-* **Breadth:** NSE main board (series EQ, ISIN INE*), advance/decline against the published previous
-  close. UDiFF is used where both formats exist.
+* **Breadth (`breadth-v2`):** NSE main board (series EQ, ISIN INE*), advance/decline against the
+  published previous close, or the bonus/split-adjusted base on ex-dates (see Returns). UDiFF is used
+  where both formats exist.
 
 * **Windowed returns** (`market.common.window_return`): compound of daily log returns over sessions in
   (start, end] of a calendar window (1w 7d, 1m 30d, 3m 91d, 6m 182d, 1y 365d, 3y 1095d, 5y 1826d, ytd).

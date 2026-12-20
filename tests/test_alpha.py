@@ -45,6 +45,13 @@ def test_psr_and_dsr():
     assert sharpe.expected_max_sr(0.04, 10) == pytest.approx(0.2 * ((1 - 0.5772156649) * z1 + 0.5772156649 * z2))
     assert sharpe.dsr(x, 0.04, 10) < sharpe.psr(x, 0.0)
     assert sharpe.expected_max_sr(0.04, 1) == 0.0
+    assert sharpe.effective_trials(np.eye(5)) == pytest.approx(5.0)
+    assert sharpe.effective_trials(np.ones((5, 5))) == pytest.approx(1.0)
+    blk = np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    assert sharpe.effective_trials(blk) == pytest.approx(9.0 / 5.0)
+    lo, hi = sharpe.predictive_interval(x)
+    se = float(np.std(x, ddof=1) / math.sqrt(len(x)))
+    assert (hi - lo) > 2 * 1.96 * se
 
 
 def _panel(T=320, N=12, seed=3, kind="stocks"):
@@ -116,9 +123,45 @@ def test_eligibility_filters_illiquid_and_untradable():
     cfg = _cfg()
     t = 300
     p.turnover[:, 2] = 1e6                                 # Rs 10 lakh a day: below Rs 10 crore
-    p.close[t + 1, 3] = np.nan                             # does not trade on the entry session
+    p.close[t + 1, 3] = np.nan                             # t+1 halt must NOT leak into t eligibility
     ok = engine.eligible(p, t, cfg.universes["stocks"])
-    assert not ok[0] and not ok[2] and not ok[3] and ok[4]
+    assert not ok[0] and not ok[2] and ok[3] and ok[4]
+
+
+def test_board_decorrelated_weights(settings, con):
+    p = _panel(T=320, N=30, seed=11, kind="stocks")
+    cfg = _cfg(
+        signals={
+            "small_size_proxy": {"universes": ["stocks"], "sign": 1, "definition": "a", "source": "s"},
+            "illiquidity": {"universes": ["stocks"], "sign": 1, "definition": "b", "source": "s"},
+            "mom_12_1": {"universes": ["stocks"], "sign": 1, "definition": "c", "source": "s"},
+        },
+        board={"max_names": 30, "include_status": ["candidate_oos"]},
+    )
+    # Force illiquidity == small_size_proxy at latest t by making |r| proportional to turnover * exp(small_size_proxy)
+    t = len(p.dates) - 1
+    p.turnover[t - 59:t + 1, :] = np.broadcast_to(np.linspace(2e8, 2e9, 30), (60, 30))
+    p.r[t - 59:t + 1, :] = 0.01 * (p.turnover[t - 59:t + 1, :] / 1e7)   # |r|/turnover constant => illiquidity constant-ish; test weights sum to 1
+    s1 = _summ(20, 0.05, 2.0, net=0.002)
+    s2 = _summ(20, 0.05, 2.0, net=0.002)
+    s3 = _summ(20, 0.05, 2.0, net=0.002)
+    out = {
+        "results": {
+            ("small_size_proxy", "stocks", "weekly"): {"in_sample": s1, "out_of_sample": s1, "full": s1},
+            ("illiquidity", "stocks", "weekly"): {"in_sample": s2, "out_of_sample": s2, "full": s2},
+            ("mom_12_1", "stocks", "weekly"): {"in_sample": s3, "out_of_sample": s3, "full": s3},
+        },
+        "verdicts": {
+            ("small_size_proxy", "stocks", "weekly"): ("candidate_oos", "net_positive_not_significant"),
+            ("illiquidity", "stocks", "weekly"): ("candidate_oos", "net_positive_not_significant"),
+            ("mom_12_1", "stocks", "weekly"): ("candidate_oos", "net_positive_not_significant"),
+        },
+    }
+    boards = board.build(con, cfg, "r_test", {"stocks": p}, out)
+    assert len(boards) == 1
+    w = boards[0]["weights"]
+    assert pytest.approx(sum(w.values()), abs=0.01) == 1.0
+    assert len(w) == 3
 
 
 def _summ(n, ic, ic_t, net=0.001):

@@ -2,8 +2,8 @@
 
 Stocks: NSE main-board instruments (INE ISIN, series EQ at least once). Returns are `returns_daily`
 log returns against NSE's *published* previous close, so splits and bonuses do not create jumps.
-Returns marked `flagged` by validation are treated as missing. Dividends are not included (price
-returns), which biases every portfolio down by roughly the dividend yield, the same for all signals.
+Returns marked `flagged` by validation (corrupt/unadjusted corporate-action jumps) are treated as missing.
+Stock returns are converted to total returns by `attach_dividends()` on each ex-date.
 
 Sectors: NSE sector and thematic price indices, close-to-close log returns."""
 from __future__ import annotations
@@ -79,7 +79,11 @@ def load_stocks(con: duckdb.DuckDBPyConnection, bench_id: str = "NSE_IDX:NIFTY_5
     close[di, ii] = np.asarray(a["close"], float)
     turn[di, ii] = np.asarray(a["turnover"], float)
     eq[di, ii] = np.asarray(a["eq"], bool)
-    return Panel("stocks", dates, ids, [names.get(i, i) for i in ids], r, close, turn, eq, _bench(con, bench_id, dates))
+    n_flagged = con.execute(
+        f"SELECT count(*) FROM returns_daily WHERE source_id IN ({src}) AND quality != 'validated'"
+    ).fetchone()[0]
+    return Panel("stocks", dates, ids, [names.get(i, i) for i in ids], r, close, turn, eq, _bench(con, bench_id, dates),
+                 meta={"n_flagged_returns": int(n_flagged)})
 
 
 def attach_futures_basis(con: duckdb.DuckDBPyConnection, p: Panel, min_days: int = 5) -> None:

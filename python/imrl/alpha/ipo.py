@@ -1,7 +1,7 @@
 """New-listing cohorts: what happened after the listing day, by segment and listing-day strength.
 
 Entry is the close of the listing day (a price anyone could trade at); outcomes are the 1-month and
-3-month returns after it minus Nifty 500 over the same sessions (`ipo_listings`, listings-v2).
+3-month returns after it minus Nifty 500 over the same sessions (`ipo_listings`, listings-v3).
 Listing-day strength = close vs open on day 1, split into terciles using IN-SAMPLE listings only,
 so the bucket bounds are fixed before the out-of-sample period. Standard errors are clustered by
 listing month (listings in the same month share market conditions). Net = minus one delivery round

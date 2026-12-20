@@ -25,9 +25,20 @@ def build(con: duckdb.DuckDBPyConnection, rules) -> dict:
                         [EXTRACTOR_VERSION]).fetchone()[0]
     if first is None:                       # no events yet: same tables, zero rows
         first = date(9999, 1, 1)
-    con.execute("""CREATE OR REPLACE TABLE significant_moves AS
+    has_ca = con.execute(
+        "SELECT count(*) FROM information_schema.tables WHERE table_name = 'corporate_action_sightings'"
+    ).fetchone()[0] > 0
+    ca_guard = (
+        """AND NOT (x.symbol IS NOT NULL AND abs(s.ret) > 0.35 AND EXISTS (
+                 SELECT 1 FROM corporate_action_sightings ca
+                 WHERE ca.symbol = x.symbol AND ca.kind IN ('bonus', 'split')
+                   AND ca.ex_date IS NOT NULL
+                   AND s.obs_date BETWEEN ca.ex_date - INTERVAL 1 DAY AND ca.ex_date + INTERVAL 1 DAY))"""
+        if has_ca else ""
+    )
+    con.execute(f"""CREATE OR REPLACE TABLE significant_moves AS
         WITH r AS (SELECT instrument_id, obs_date, arg_max(ret_log, source_id = 'nse_cm_bhavcopy') AS ret
-                   FROM returns_daily GROUP BY 1, 2),
+                   FROM returns_daily WHERE quality = 'validated' GROUP BY 1, 2),
              s AS (SELECT r.*, stddev_samp(ret) OVER w AS sigma, count(ret) OVER w AS n_prior
                    FROM r WINDOW w AS (PARTITION BY instrument_id ORDER BY obs_date ROWS BETWEEN 60 PRECEDING AND 1 PRECEDING)),
              tv AS (SELECT instrument_id, obs_date, max(turnover) AS turnover FROM price_bars GROUP BY 1, 2)
@@ -41,7 +52,8 @@ def build(con: duckdb.DuckDBPyConnection, rules) -> dict:
         WHERE s.obs_date >= ? AND s.n_prior >= 40 AND s.sigma > 0 AND (
               (i.asset_class = 'equity_index' AND (i.category IN ('sector','thematic') OR s.instrument_id = 'NSE_IDX:NIFTY_50')
                AND abs(s.ret) >= 2 * s.sigma)
-           OR (x.symbol IS NOT NULL AND abs(s.ret) >= greatest(ln(1.05), 3 * s.sigma) AND tv.turnover >= 5e7))""",
+           OR (x.symbol IS NOT NULL AND abs(s.ret) >= greatest(ln(1.05), 3 * s.sigma) AND tv.turnover >= 5e7))
+          {ca_guard}""",
                 [METHOD_VERSION, first])
     sec_map = [(ind, sec) for ind, sec in rules.industry_to_sector.items()]
     con.execute("CREATE OR REPLACE TEMP TABLE industry_sector (industry VARCHAR, sector VARCHAR)")

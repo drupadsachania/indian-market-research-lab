@@ -1,5 +1,52 @@
 # Development log
 
+## 2026-12-15: bonus/split ex-date returns adjusted (returns-v2, breadth-v2, listings-v3)
+
+* **Problem:** NSE's published previous close is almost never adjusted on bonus/split ex-dates. The
+  2026-12-06 rule (flag > 35% log moves near a sighting) caught big actions, but small bonuses still
+  showed up as validated falls of 17-26%: 9 days, e.g. CONCOR 1:4 on 2025-07-04 at -19.5%, CUB 1:3 on
+  2026-06-12 at -21.5%.
+* **`returns.ca_factors(purpose)`:** parses the price factor from the purpose text. Bonus a:b gives
+  b/(a+b). A face-value split or consolidation from X to Y gives Y/X, including NSE's run-together
+  text ("CNSLDATNRE1 TO RS10", "FRM RS 5TO RE 1"). It also catches a bonus combined with a dividend
+  (classified `dividend`).
+  * Coverage: 671 of 678 purpose rows parse. The 7 that don't have no target value.
+* **`returns.build`:** on the ex-date, the base is multiplied by the factor. The factor is stored in
+  the new `ca_factor` column. It is not applied when:
+  * NSE's previous close already reflects it (within 2%);
+  * the sightings disagree on the ratio;
+  * applying it would make the move bigger. That marks a shifted ex-date or a preference-share bonus:
+    without this check, TVS Motor (2025-08-25) became +398% and VST Industries (2024-08-30) +954%.
+  * The > 35% / > 60% flags still apply after adjustment.
+* **Same adjusted base:** `breadth.build` and new-listing returns (`market/ipo.py`) now use it on
+  ex-dates. ZIMLAB's first-month return is now -5.6%, not the fake -66%.
+* **Live rebuild:** 333 returns adjusted. All 140 bonus/split ex-dates with a sighting are now
+  validated, versus 117 flagged before. Tech Mahindra on 2026-11-30 is +4.8%. No significant moves fall
+  on adjusted days.
+* **Limitation:** sightings start Nov 2021, so earlier small bonuses are not adjusted.
+* **Tests:** `tests/test_returns_ca.py` (18) covers ratio parsing, the adjustment, an already-adjusted
+  previous close, conflicting ratios, a shifted ex-date, and breadth. 162 passed under
+  `pytest -W error`.
+* **Still to update:** the hypothesis text in `patterns/families.py` still says `listings-v2`. It was
+  left alone because it is pre-registered text.
+
+## 2026-12-06: quantitative diagnostics fixes, valuations, forecast engine, and sentiment v3
+
+* **Data quality & returns (`validation.py`, `returns.py`, `association.py`):**
+  * `check_price_bars` now uses NSE's `prev_close_published` (when `cm_bar_extras` exists) for `return_outlier` checks and applies a `0.35` threshold to `volatility_index` (India VIX).
+  * `returns.build` no longer propagates `prev_quality = 'flagged'` on `exchange_prev_close` rows or flags legitimate 16%–35% equity moves; only errors, unadjusted >35% corporate-action jumps (`bonus`/`split` sightings ±1d), or >60% jumps are marked `flagged`. This eliminated silent zero-return truncation in `imrl alpha` and removed the `TECHM -64.62%` ex-bonus false positive from `significant_moves`.
+* **Index valuations (`nse_index_close.py`, `valuations.py`):**
+  * `nse_index_close` now ingests `P/E`, `P/B`, and `Div Yield` into `observations` (`backfill_valuations` backfilled **221,503 rows** across all 2,740 archived CSVs).
+  * `imrl.market.valuations` builds `index_valuations_latest` with empirical percentiles, earnings yield, trailing drifts, and ERP vs `NSE_IDX:RATE_1D`.
+* **Forecast & systemic sentiment engine (`imrl.market.forecast`, `forecast-v1`):**
+  * Added `drift_diagnostics` (Merton SNR, Lo-MacKinlay heteroskedasticity-robust VR, variance-scaling Hurst, Bayes-Stein shrinkage), `vol_forecasts` (Garman-Klass OHLC vol, GJR-GARCH(1,1) with Student-t, HAR-RV with OOS $R^2$/QLIKE, VRP), `hmm_regime_daily`/`hmm_regime_params` (point-in-time Hamilton 2-state Gaussian HMM), `systemic_sentiment_daily` (PCA Absorption Ratio + composite), and `probabilistic_cones` (20,000-path GJR-GARCH FHS cones with OOS walk-forward calibration).
+* **Alpha engine statistical rigor (`alpha/panel.py`, `sharpe.py`, `engine.py`, `board.py`, `report.py`):**
+  * Removed $t+1$ close look-ahead from `eligible()` (untradable $t+1$ names earn 0% rather than being retroactively dropped), added `effective_trials()` ($N_{\text{eff}} = 9.4$) for DSR, inverse-collinearity decorrelated signal weights in `board.build()`, and per-period `predictive_interval()` for basket CI evaluation.
+* **Event intelligence v3 & pipeline (`config/events.yaml`, `rules.py`, `extract.py`, `sentiment_index.py`, `report.py`, `scripts/daily_cycle.ps1`):**
+  * Bumped `EXTRACTOR_VERSION = "v3"` with deterministic `macro_tone_rules` (fixing FinBERT hawkish-macro inversion), demerger-vs-IPO separation, `Co.` entity normalization, and cached FinBERT score reuse (**8,872/8,872** non-routine items reused).
+  * Added `news_sentiment_daily` (`sentiment-idx-v1`) and `scripts/daily_cycle.ps1` enforcing `load -> validate -> analytics -> news -> alpha -> dashboard`.
+* **Verification:** **138 passed** under `pytest -W error`; full live pipeline re-run completed through `2026-12-04`; `board.verify()` and `forecasts.verify()` clean (`[]`).
+
 ## 2026-11-24: fetcher range mode, AMFI NAV history, fund NAV study
 
 * **`imrl-fetch range --source S --from --to --chunk-days N`:** for sources with

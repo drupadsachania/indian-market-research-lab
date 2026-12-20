@@ -25,7 +25,7 @@ from imrl.config import load_yaml, utc_now
 from imrl.events import rules as R
 from imrl.events import sentiment as S
 
-EXTRACTOR_VERSION = "v2"
+EXTRACTOR_VERSION = "v3"
 IST = ZoneInfo("Asia/Kolkata")
 CLOSE = time(15, 30)
 
@@ -60,13 +60,31 @@ def session_for(ts_utc: datetime | None, precision: str, sessions: set[date], la
     return None
 
 
-def _direction(cls: dict, ents: list, sent: dict | None, cfg: dict) -> tuple[str, str]:
+def _direction(cls: dict, ents: list, sent: dict | None, cfg: dict, *, title: str = "",
+               summary: str | None = "") -> tuple[str, str]:
     if cls["routine"]:
         return "neutral", "medium"
     if cls.get("official_filing"):
         if cls.get("prior"):
             return cls["prior"], "low"
         if sent and sent["label"] != "neutral" and sent[sent["label"]] >= cfg["direction_min"]:
+            return sent["label"], "medium"
+        return "unclear", "low"
+    if cls.get("category") in cfg.get("macro_categories", []):
+        text = f"{title} {summary or ''}".lower()
+        tone_rules = cfg.get("macro_tone_rules", {})
+        neg_hit = any(p in text for p in tone_rules.get("negative", []))
+        pos_hit = any(p in text for p in tone_rules.get("positive", []))
+        if pos_hit and neg_hit:
+            return "unclear", "low"
+        if neg_hit:
+            return "negative", "medium"
+        if pos_hit:
+            return "positive", "medium"
+        if not sent:
+            return "unclear", "low"
+        p = sent[sent["label"]]
+        if p >= max(cfg["direction_min"], 0.75):
             return sent["label"], "medium"
         return "unclear", "low"
     if not sent:
@@ -101,24 +119,44 @@ def run(settings, con: duckdb.DuckDBPyConnection, limit: int | None = None) -> d
         ents = R.entities(src, title, summary, link, rules)
         parsed.append((item_id, src, title, summary, ts, prec, cls, ents))
     need = [i for i, p in enumerate(parsed) if not p[6]["routine"]]
+    cached = {
+        row[0]: (
+            {"label": row[1], "positive": row[2], "negative": row[3], "neutral": row[4]},
+            row[5],
+        )
+        for row in con.execute(
+            """SELECT item_id, sentiment_label, sentiment_positive, sentiment_negative,
+                      sentiment_neutral, sentiment_model
+               FROM events
+               WHERE sentiment_model LIKE 'ProsusAI/finbert%'
+               QUALIFY row_number() OVER (PARTITION BY item_id ORDER BY created_at_utc DESC) = 1"""
+        ).fetchall()
+    } if need else {}
+    scores, item_models, unscored = {}, {}, []
+    for i in need:
+        item_id = parsed[i][0]
+        if item_id in cached:
+            scores[i], item_models[i] = cached[item_id]
+        else:
+            unscored.append(i)
     model, model_desc = (S.load(settings, rules.sentiment["model"], int(settings.duckdb_threads))
-                         if need else (None, "not needed"))
-    scores = {}
+                         if unscored else (None, "cached" if scores else "not needed"))
     if model is not None:
-        texts = [f"{parsed[i][2]}. {parsed[i][3] or ''}"[:600] for i in need]
-        for i, sc in zip(need, model.score(texts)):
+        texts = [f"{parsed[i][2]}. {parsed[i][3] or ''}"[:600] for i in unscored]
+        for i, sc in zip(unscored, model.score(texts)):
             scores[i] = sc
+            item_models[i] = model_desc
     ev_rows, ent_rows, now = [], [], utc_now()
     for k, (item_id, src, title, summary, ts, prec, cls, ents) in enumerate(parsed):
         sent = scores.get(k)
-        direction, conf = _direction(cls, ents, sent, rules.sentiment)
+        direction, conf = _direction(cls, ents, sent, rules.sentiment, title=title, summary=summary)
         ev_date = ts.replace(tzinfo=timezone.utc).astimezone(IST).date() if ts else None
         evidence = [f"category: {cls['evidence']}"]
         if ents:
             evidence.append("entities: " + ", ".join(f"{e[1]} ({e[3]})" for e in ents[:12]))
         if sent:
             evidence.append(f"FinBERT +{sent['positive']:.2f} -{sent['negative']:.2f} 0:{sent['neutral']:.2f}")
-        smodel = ("skipped: routine filing" if cls["routine"] else model_desc)
+        smodel = ("skipped: routine filing" if cls["routine"] else item_models.get(k, model_desc))
         ev_rows.append([item_id, EXTRACTOR_VERSION, cls["category"], cls["sub"], ev_date,
                         "announcement" if src.startswith("nse_") else "publication",
                         session_for(ts, prec, sessions, last_session, hol), src,
@@ -136,4 +174,5 @@ def run(settings, con: duckdb.DuckDBPyConnection, limit: int | None = None) -> d
     except Exception:
         con.execute("ROLLBACK")
         raise
-    return {"new_events": len(ev_rows), "entities": len(ent_rows), "scored": len(scores), "sentiment": model_desc}
+    return {"new_events": len(ev_rows), "entities": len(ent_rows), "scored": len(scores),
+            "cached": sum(1 for i in need if parsed[i][0] in cached), "sentiment": model_desc}

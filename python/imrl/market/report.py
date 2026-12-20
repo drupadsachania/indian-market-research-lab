@@ -9,8 +9,8 @@ from datetime import datetime
 import duckdb
 
 from imrl.config import Settings
-from imrl.market import (breadth, correlations, derivatives, etf_tracking, ipo, performance, regimes, returns,
-                         snapshot, stylized, volume)
+from imrl.market import (breadth, correlations, derivatives, etf_tracking, forecast, ipo, performance, regimes,
+                         returns, snapshot, stylized, valuations, volume)
 
 
 def _ok(x):
@@ -41,7 +41,7 @@ def write(settings: Settings, con: duckdb.DuckDBPyConnection) -> str:
     cat = dict(con.execute("SELECT instrument_id, coalesce(category, asset_class) FROM instruments").fetchall())
     nm = lambda i: names.get(i) or i  # noqa: E731
     versions = ", ".join(m.METHOD_VERSION for m in (returns, performance, stylized, snapshot, breadth, correlations,
-                                                    regimes, volume, etf_tracking, ipo, derivatives))
+                                                    regimes, volume, etf_tracking, ipo, derivatives, valuations, forecast))
     L = [f"# IMRL market analytics: data as of {asof}",
          f"Generated {datetime.now(settings.tz):%Y-%m-%d %H:%M} IST. Methods: {versions}.",
          "Descriptive statistics of stored NSE data only. **No forecasts, signals or recommendations.** "
@@ -253,13 +253,97 @@ def write(settings: Settings, con: duckdb.DuckDBPyConnection) -> str:
                        _f(aa, 3), _f(a20, 3), f"{lsp:.1e}", _f(lv, 3), f"{_f(mk)} ({nmo})"]
                       for i, _, n, s, e, v, sk, ku, jp, a1, lbp, aa, a20, lsp, lv, mk, nmo in rows_all]), ""]
 
+    def _has_rows(tbl: str) -> bool:
+        ex = con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = ?", [tbl]).fetchone()[0]
+        return bool(ex and con.execute(f'SELECT count(*) FROM "{tbl}"').fetchone()[0] > 0)
+
+    # 13. Index valuations & market drift diagnostics
+    if _has_rows("index_valuations_latest") and _has_rows("drift_diagnostics"):
+        vd = con.execute("""
+            SELECT v.instrument_id, v.pe, v.pe_pct, v.pb, v.pb_pct, v.div_yield, v.dy_pct, v.earnings_yield,
+                   v.erp_proxy, d.ann_drift, d.drift_se, d.years_95pct_sig, d.vr_5, d.z_5, d.vr_21, d.z_21, d.hurst
+            FROM index_valuations_latest v
+            LEFT JOIN drift_diagnostics d USING (instrument_id)
+            ORDER BY d.sharpe DESC NULLS LAST, v.instrument_id""").fetchall()
+        if vd:
+            L += ["## 13. Index valuations & market drift diagnostics",
+                  "Valuations from NSE index closes (`observations`); drift SNR and Lo-MacKinlay heteroskedasticity-robust "
+                  "variance ratios (`VR(q)`, `z*(q)`) from full-history daily log returns.", "",
+                  _table(["Index", "P/E (%ile)", "P/B (%ile)", "Div Yield (%ile)", "EY", "ERP vs 1D",
+                          "Ann. Drift ± SE", "T* (95% yrs)", "VR(5) (z*)", "VR(21) (z*)", "Hurst"],
+                         [[nm(i),
+                           f"{_f(pe, 1)} ({_f(pep * 100, 0)}%)" if _ok(pe) else "–",
+                           f"{_f(pb, 2)} ({_f(pbp * 100, 0)}%)" if _ok(pb) else "–",
+                           f"{_f(dy, 2)}% ({_f(dyp * 100, 0)}%)" if _ok(dy) else "–",
+                           f"{_f(ey, 2)}%" if _ok(ey) else "–",
+                           f"{erp:+.2f}%" if _ok(erp) else "–",
+                           f"{_p(mu)} ± {_p(se)}" if _ok(mu) else "–",
+                           f"{_f(tstar, 1)}" if (_ok(tstar) and tstar < 500) else "–",
+                           f"{_f(vr5, 3)} ({z5:+.2f})" if _ok(vr5) else "–",
+                           f"{_f(vr21, 3)} ({z21:+.2f})" if _ok(vr21) else "–",
+                           f"{_f(h, 3)}" if _ok(h) else "–"]
+                          for i, pe, pep, pb, pbp, dy, dyp, ey, erp, mu, se, tstar, vr5, z5, vr21, z21, h in vd[:20]]), ""]
+
+    # 14. Volatility forecasts, VRP, HMM regimes & systemic sentiment
+    if _has_rows("vol_forecasts"):
+        vf = con.execute("""
+            SELECT instrument_id, rv20_cc, rv20_gk, har_21d, gjr_5d, gjr_21d, gjr_63d, gjr_gamma,
+                   har_oos_r2, har_oos_qlike, vix_now, vrp_rv20, vrp_rv20_pct, vrp_har, vrp_har_pct
+            FROM vol_forecasts ORDER BY instrument_id""").fetchall()
+        L += ["## 14. Volatility forecasts, VRP, HMM regimes & systemic sentiment",
+              "Garman-Klass OHLC realized vol, HAR-RV (Corsi 2009), and GJR-GARCH(1,1) term structure. "
+              "OOS R² and QLIKE are evaluated strictly out-of-sample (post-2022).", "",
+              _table(["Index", "CC RV20", "GK RV20", "HAR 21d", "GJR 5d", "GJR 21d", "GJR 63d", "Lev. γ",
+                      "HAR OOS R²", "HAR QLIKE"],
+                     [[nm(i), _p(cc, 1), _p(gk, 1), _p(h21, 1), _p(g5, 1), _p(g21, 1), _p(g63, 1),
+                       _f(gam, 3), _f(hr2, 3), _f(hq, 3)]
+                      for i, cc, gk, h21, g5, g21, g63, gam, hr2, hq, *_ in vf]), ""]
+        n50_vrp = [r for r in vf if r[0] == "NSE_IDX:NIFTY_50" and _ok(r[10])]
+        if n50_vrp:
+            _, _, _, _, _, _, _, _, _, _, vix, vrp_cc, vrp_cc_p, vrp_h, vrp_h_p = n50_vrp[0]
+            L.append(f"**Variance Risk Premium (Nifty 50):** India VIX `{_f(vix * 100, 2)}` | "
+                     f"`VIX − RV20_CC` = `{_p(vrp_cc, 2)}` ({_f(vrp_cc_p, 0)}th %ile) | "
+                     f"`VIX − HAR21d` = `{_p(vrp_h, 2)}` ({_f(vrp_h_p, 0)}th %ile).")
+        if _has_rows("hmm_regime_daily"):
+            hm = con.execute("""SELECT obs_date, p_calm, p_stressed, state_label, p_stressed_5d, p_stressed_21d, p_stressed_63d
+                                FROM hmm_regime_daily ORDER BY obs_date DESC LIMIT 1""").fetchone()
+            L.append(f"**Hamilton 2-State HMM (Nifty 50, {hm[0]}):** state `{hm[3]}` "
+                     f"(P(Calm)=`{hm[1]:.1%}`, P(Stressed)=`{hm[2]:.1%}`); "
+                     f"forecast P(Stressed): +5d `{hm[4]:.1%}`, +21d `{hm[5]:.1%}`, +63d `{hm[6]:.1%}`.")
+        if _has_rows("systemic_sentiment_daily"):
+            ss = con.execute("""SELECT obs_date, n_sectors, ar60_pc1, ar60_pc3, ar250_pc1, ar250_pc1_z1y, sentiment_composite
+                                FROM systemic_sentiment_daily ORDER BY obs_date DESC LIMIT 1""").fetchone()
+            L.append(f"**Systemic Coupling & Composite ({ss[0]}, {ss[1]} sectors):** "
+                     f"Absorption Ratio 60d Top-1=`{ss[2]:.1%}` (Top-3=`{ss[3]:.1%}`), "
+                     f"250d Top-1=`{ss[4]:.1%}` (1y z=`{ss[5]:+.2f}`), "
+                     f"Sentiment Composite=`{_f(ss[6], 1)}/100`.")
+        L.append("")
+
+    # 15. Calibrated probabilistic return cones
+    if _has_rows("probabilistic_cones"):
+        pc = con.execute("""
+            SELECT instrument_id, horizon_sessions, close, shrunk_ann_drift, spot_gjr_vol,
+                   p10, p25, p50, p75, p90, prob_pos, prob_dn5, prob_dn10, oos_hit_80, oos_hit_90, oos_n_periods
+            FROM probabilistic_cones ORDER BY instrument_id, horizon_sessions""").fetchall()
+        cal = [r for r in pc if _ok(r[13]) and r[15]]
+        cal_txt = (f" OOS Nifty 50 21d walk-forward calibration (n={cal[0][15]}): "
+                   f"80% cone hit `{cal[0][13]:.1%}`, 90% cone hit `{cal[0][14]:.1%}`." if cal else "")
+        L += ["## 15. Calibrated probabilistic return cones (GJR-GARCH FHS + shrunk drift)",
+              "20,000-path Filtered Historical Simulation cones using GJR-GARCH(1,1) volatility, empirical "
+              "standardized shocks, and Bayes-Stein shrunk drift. Descriptive probability distributions, not advice." + cal_txt, "",
+              _table(["Index", "Horizon", "Close", "Shrunk Drift", "Spot Vol", "P10", "P25", "Median", "P75", "P90",
+                      "P(>0)", "P(<-5%)", "P(<-10%)"],
+                     [[nm(i), f"+{h}d", _f(cl, 1), _p(mu, 1), _p(sv, 1), _f(p10, 1), _f(p25, 1), _f(p50, 1), _f(p75, 1), _f(p90, 1),
+                       f"{pp:.0%}", f"{pd5:.0%}", f"{pd10:.0%}"]
+                      for i, h, cl, mu, sv, p10, p25, p50, p75, p90, pp, pd5, pd10, *_ in pc]), ""]
+
     n_ret, n_inst, n_adj = con.execute("""SELECT count(*), count(DISTINCT instrument_id),
                                           count(*) FILTER (prev_close_adjusted) FROM returns_daily""").fetchone()
-    L += ["## 13. Coverage and caveats",
+    L += ["## 16. Coverage and caveats",
           f"* {n_ret:,} daily returns across {n_inst:,} instruments (consecutive sessions only); {n_adj:,} security-days "
           "where NSE's published previous close differs from our stored close by >0.1% (corporate-action candidates; their "
           "returns use the published close).",
-          "* NSE indices are **price** indices: dividends excluded. Total-return indices not yet sourced.",
+          "* Index P/E, P/B, and Dividend Yield are ingested into `observations`; equity and bond indices remain **price** indices (total-return indices not yet sourced).",
           "* Bond **yields** aren't available (RBI/FBIL block scripts); G-Sec index levels are the proxy.",
           "* Mutual-fund NAVs (AMFI) aren't loaded yet, so there's no NAV-based ETF analysis.",
           "* Muhurat sessions count as sessions. The holiday calendar isn't populated (freshness counts weekdays only).",

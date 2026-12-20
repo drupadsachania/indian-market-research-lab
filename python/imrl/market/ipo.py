@@ -19,7 +19,7 @@ import duckdb
 
 from imrl.market.common import series, sessions
 
-METHOD_VERSION = "listings-v2"   # v2: excludes '-' suffix symbols (rights entitlements etc.)
+METHOD_VERSION = "listings-v3"   # v2: excludes '-' suffix symbols (rights entitlements etc.); v3: bonus/split-adjusted base
 HORIZONS = {"1w": 5, "1m": 21, "3m": 63}
 BENCH = "NSE_IDX:NIFTY_500"
 
@@ -45,12 +45,20 @@ def build(con: duckdb.DuckDBPyConnection) -> int:
     con.execute("""CREATE OR REPLACE TABLE ipo_listings (isin VARCHAR, symbol VARCHAR, segment VARCHAR, list_date DATE,
         day1_open DOUBLE, day1_close DOUBLE, day1_ret DOUBLE, ret_1w DOUBLE, ret_1m DOUBLE, ret_3m DOUBLE,
         bench_1w DOUBLE, bench_1m DOUBLE, bench_3m DOUBLE, method_version VARCHAR)""")
+    has_adj = con.execute("""SELECT count(*) FROM information_schema.columns
+                             WHERE table_name = 'returns_daily' AND column_name = 'ca_factor'""").fetchone()[0] > 0
+    base = "coalesce(r.base_close, e.prev_close_published)" if has_adj else "e.prev_close_published"
+    adj_join = ("""LEFT JOIN (SELECT instrument_id, obs_date, source_id, base_close FROM returns_daily
+                              WHERE ca_factor IS NOT NULL) r USING (instrument_id, obs_date, source_id)"""
+                if has_adj else "")
     rows = []
     for isin, sym, seg, d0, op, cl in listings:
         # ISIN-level returns ACROSS series changes (SME ST->SM, main board BE->EQ): close vs NSE's published
         # previous close, valid only when the ISIN also traded in the immediately preceding session.
-        bars = con.execute("""SELECT e.obs_date, arg_max(ln(p.close / e.prev_close_published), e.source_id = 'nse_cm_bhavcopy')
+        # On bonus/split ex-dates the base is the corporate-action-adjusted one from returns_daily.
+        bars = con.execute(f"""SELECT e.obs_date, arg_max(ln(p.close / {base}), e.source_id = 'nse_cm_bhavcopy')
                               FROM cm_bar_extras e JOIN price_bars p USING (instrument_id, obs_date, source_id)
+                              {adj_join}
                               WHERE e.isin = ? AND e.prev_close_published > 0 AND p.close > 0 GROUP BY 1""", [isin]).fetchall()
         traded = {d for d, _ in bars}
         rets = {d: r for d, r in bars if pos.get(d, 0) > 0 and cal[pos[d] - 1] in traded}

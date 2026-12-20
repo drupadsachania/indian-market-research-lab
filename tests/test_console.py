@@ -42,11 +42,12 @@ def test_console_builds_before_any_analytics(con):
 
 
 def test_headline_cannot_break_out_of_the_script(settings, con):
+    from imrl.events.extract import EXTRACTOR_VERSION
     con.execute("""INSERT INTO news_items VALUES ('i1', 'et_markets', '</script><script>alert(1)</script>', NULL, NULL, NULL,
                    TIMESTAMP '2026-11-12 04:00:00', 'second', NULL, TIMESTAMP '2026-11-12 05:00:00', 'f', '1')""")
-    con.execute("""INSERT INTO events VALUES ('i1', 'v2', 'other', NULL, DATE '2026-11-12', 'publication', DATE '2026-11-12',
+    con.execute("""INSERT INTO events VALUES ('i1', ?, 'other', NULL, DATE '2026-11-12', 'publication', DATE '2026-11-12',
                    'et_markets', 'secondary', NULL, NULL, NULL, NULL, 'unavailable: test', 'unclear', 'low', 'test',
-                   TIMESTAMP '2026-11-12 05:00:00')""")
+                   TIMESTAMP '2026-11-12 05:00:00')""", [EXTRACTOR_VERSION])
     page = Path(dashboard.write(settings, con)).read_text(encoding="utf-8")
     assert "<script>alert(1)" not in page
     raw = re.search(r"const R = (\{.*?\});\n", page, re.S).group(1)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from imrl.events import association, extract, graph, review, rules as R
+from imrl.events import association, extract, graph, report, review, rules as R, sentiment_index
 from imrl.loaders import news_rss
 from imrl.market import correlations, returns
 from tests.test_market import _bar
@@ -247,3 +247,144 @@ def test_graph_edges_are_labelled_by_basis(settings, con, rules):
     w, n_ = con.execute("""SELECT "window", n FROM graph_edges WHERE relation = 'correlation'
                            AND src = 'NSE_IDX:NIFTY_BANK' AND dst = 'NSE_IDX:NIFTY_PRIVATE_BANK'""").fetchone()
     assert w == 250 and n_ == 250 and (settings.root / "storage" / "graphs").exists() and res["graphml"].endswith(".graphml")
+
+
+def test_macro_v3_calibration():
+    cfg = {
+        "direction_min": 0.60,
+        "high_confidence_min": 0.85,
+        "macro_categories": ["rbi_policy", "economic_release", "global_economy", "government_policy", "geopolitics"],
+        "macro_tone_rules": {
+            "negative": ["rate hike", "hawkish", "tariffs", "rupee slips"],
+            "positive": ["rate cut", "dovish", "inflation eases", "gdp beats"],
+        },
+    }
+    cls = {"category": "rbi_policy", "routine": False, "score": 3}
+    pos_high = {"label": "positive", "positive": 0.90, "negative": 0.05, "neutral": 0.05}
+    pos_mid = {"label": "positive", "positive": 0.70, "negative": 0.20, "neutral": 0.10}
+    assert extract._direction(cls, [1], pos_high, cfg, title="RBI signals rate hike ahead") == ("negative", "medium")
+    assert extract._direction(cls, [1], pos_mid, cfg, title="MPC delivers surprise rate cut") == ("positive", "medium")
+    assert extract._direction(cls, [1], pos_high, cfg, title="Rate cut hopes fade on rate hike fears") == ("unclear", "low")
+    # Neither phrase matches: FinBERT >= 0.75 allowed but capped at medium; < 0.75 -> unclear
+    assert extract._direction(cls, [1], pos_high, cfg, title="RBI releases monthly bulletin") == ("positive", "medium")
+    assert extract._direction(cls, [1], pos_mid, cfg, title="RBI releases monthly bulletin") == ("unclear", "low")
+
+
+def test_demerger_relisting_and_co_name_matching(settings, con, rules):
+    _stock(con, "TATAPOWER", "INE245A01021", "Tata Power Co. Ltd.", "Power")
+    _cm_bar(con, "NSE:EQ:INE245A01021", "TATAPOWER", date(2020, 1, 1), 100.0, 100.0)
+    r2 = R.Rules.load(settings, con)
+
+    dem = R.classify("et_markets", "ABC demerger entity lists on NSE; strong debut expected", None, r2)
+    assert (dem["category"], dem["sub"], dem["routine"], dem["score"]) == ("corporate_announcement", "demerger", False, 3)
+
+    assert R.norm("Tata Power Co. Ltd.") == "tata power"
+    ents = R.entities("et_markets", "Tata Power signs solar deal", "", None, r2)
+    assert any(e[0] == "stock" and e[1] == "TATAPOWER" for e in ents)
+
+
+def test_cached_finbert_reuse_across_versions(settings, con, rules, monkeypatch):
+    _raw(settings, con, "et_markets", FEED, datetime(2026, 11, 12, 6, 0))
+    news_rss.load_pending(settings, con)
+    item_ids = [r[0] for r in con.execute("SELECT item_id FROM news_items ORDER BY item_id").fetchall()]
+    for iid in item_ids:
+        con.execute(
+            """INSERT INTO events VALUES (?, 'v2', 'corporate_earnings', 'results', DATE '2026-11-12',
+               'publication', DATE '2026-11-12', 'et_markets', 'secondary',
+               'positive', 0.91, 0.04, 0.05, 'ProsusAI/finbert@deadbeef1234',
+               'positive', 'high', 'cached test', TIMESTAMP '2026-11-12 06:05:00')""",
+            [iid],
+        )
+
+    def _fail_load(*args, **kwargs):
+        raise AssertionError("FinBERT should not be loaded when all items are cached")
+
+    monkeypatch.setattr(extract.S, "load", _fail_load)
+    res = extract.run(settings, con)
+    assert res["new_events"] == 2
+    assert res["cached"] == 2
+    v3_models = con.execute("SELECT sentiment_model, sentiment_positive FROM events WHERE extractor_version = 'v3'").fetchall()
+    assert len(v3_models) == 2
+    assert all(m == "ProsusAI/finbert@deadbeef1234" and abs(p - 0.91) < 1e-9 for m, p in v3_models)
+
+
+def test_association_excludes_flagged_and_ex_bonus_moves(settings, con, rules):
+    iid = "NSE:EQ:INE467B01029"
+    days = _days(70)
+    px = 100.0
+    for k, d in enumerate(days):
+        _bar(con, "NSE_IDX:NIFTY_50", d, 100.0 + 0.1 * (k % 3))
+        prev, px = px, px * (1.0 + (0.004 if k % 2 else -0.004))
+        if d == days[-2]:
+            px = prev * 0.50                                                 # -50% ex-bonus drop (log ret ~ -0.693)
+        elif d == days[-1]:
+            px = prev * 1.10                                                 # +10% flagged bar
+        _cm_bar(con, iid, "TCS", d, px, prev)
+    con.execute("UPDATE price_bars SET quality_status = 'flagged' WHERE instrument_id = ? AND obs_date = ?", [iid, days[-1]])
+    returns.build(con)
+    con.execute(
+        """INSERT INTO corporate_action_sightings VALUES
+           (?, 'TCS', 'EQ', 'Tata Consultancy', ?, NULL, NULL, ?, 'Bonus 1:1', 'bonus', NULL, 'raw1')""",
+        [days[-2] - timedelta(days=2), days[-2], days[-2]],
+    )
+    res = association.build(con, rules)
+    moves = con.execute("SELECT obs_date FROM significant_moves WHERE instrument_id = ?", [iid]).fetchall()
+    assert moves == [] and res["moves"] == 0
+
+
+def test_sentiment_index_polarity_ewma_and_report(settings, con, rules):
+    assert sentiment_index.build(con) == 0
+    assert con.execute("SELECT count(*) FROM news_sentiment_daily").fetchone()[0] == 0
+
+    days = _days(6)
+    # Day 0: 2 pos, 0 neg (official+macro) -> net = +1.0, ewma = 1.0
+    # Day 1: 0 pos, 2 neg (secondary+corp) -> net = -1.0, ewma = (1/3)*(-1) + (2/3)*(1) = 1/3
+    # Days 2..5: 1 pos, 1 neg -> net = 0.0; Day 5 gets news_vol_z (5 prior sessions)
+    spec = [
+        (days[0], [("positive", "official", "rbi_policy"), ("positive", "official", "rbi_policy")]),
+        (days[1], [("negative", "secondary", "corporate_earnings"), ("negative", "secondary", "corporate_announcement")]),
+        (days[2], [("positive", "secondary", "corporate_earnings"), ("negative", "secondary", "corporate_earnings")]),
+        (days[3], [("positive", "secondary", "corporate_earnings"), ("negative", "secondary", "corporate_earnings")]),
+        (days[4], [("positive", "secondary", "corporate_earnings"), ("negative", "secondary", "corporate_earnings"),
+                   ("neutral", "secondary", "corporate_earnings")]),
+        (days[5], [("positive", "secondary", "corporate_earnings"), ("negative", "secondary", "corporate_earnings"),
+                   ("positive", "secondary", "corporate_earnings")]),
+    ]
+    idx = 0
+    for d, items in spec:
+        for direction, rel, cat in items:
+            idx += 1
+            iid = f"item-{idx}"
+            con.execute("""INSERT INTO news_items (item_id, source_id, title, first_seen_utc, raw_file_id, loader_version)
+                           VALUES (?, 'et_markets', ?, TIMESTAMP '2026-11-12 06:00:00', 'raw0', '1')""",
+                        [iid, f"Title {idx}"])
+            con.execute(
+                """INSERT INTO events VALUES (?, ?, ?, NULL, ?, 'publication', ?, 'et_markets', ?,
+                   ?, 0.8, 0.1, 0.1, 'ProsusAI/finbert@abc', ?, 'medium', 'ev', TIMESTAMP '2026-11-12 06:00:00')""",
+                [iid, extract.EXTRACTOR_VERSION, cat, d, d, rel, direction, direction],
+            )
+    n_sess = sentiment_index.build(con)
+    assert n_sess == 6
+    rows = con.execute(
+        """SELECT session_date, n_non_routine, net_polarity, official_polarity, secondary_polarity,
+                  macro_polarity, corporate_polarity, ewma_polarity_5d, news_vol_z
+           FROM news_sentiment_daily ORDER BY session_date"""
+    ).fetchall()
+    assert rows[0][2] == pytest.approx(1.0)
+    assert rows[0][3] == pytest.approx(1.0)
+    assert rows[0][5] == pytest.approx(1.0)
+    assert rows[0][7] == pytest.approx(1.0)
+    assert rows[0][8] is None
+    assert rows[1][2] == pytest.approx(-1.0)
+    assert rows[1][4] == pytest.approx(-1.0)
+    assert rows[1][6] == pytest.approx(-1.0)
+    assert rows[1][7] == pytest.approx(1.0 / 3.0)
+    assert rows[5][8] is not None
+
+    _bar(con, "NSE_IDX:NIFTY_50", days[5], 24000.0)
+    con.execute("CREATE OR REPLACE TABLE significant_moves (instrument_id VARCHAR, obs_date DATE, label VARCHAR, kind VARCHAR, ret DOUBLE, z DOUBLE)")
+    con.execute("CREATE OR REPLACE TABLE event_market_links (session_date DATE, instrument_id VARCHAR, link_basis VARCHAR, category VARCHAR, direction VARCHAR, source_reliability VARCHAR, title VARCHAR, tone_matches_move BOOLEAN)")
+    con.execute("CREATE OR REPLACE TABLE graph_findings (snapshot_date DATE, kind VARCHAR, subject VARCHAR, detail VARCHAR, metric DOUBLE)")
+    out = report.write(settings, con, session=days[5])
+    text = out.read_text(encoding="utf-8")
+    assert "## Daily news & filing sentiment time series" in text

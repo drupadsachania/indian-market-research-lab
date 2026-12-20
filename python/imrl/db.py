@@ -1,6 +1,7 @@
 """DuckDB connection and schema migration."""
 from __future__ import annotations
 
+import time
 from importlib import resources
 
 import duckdb
@@ -27,11 +28,32 @@ SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
 def connect(settings: Settings, read_only: bool = False) -> duckdb.DuckDBPyConnection:
-    settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+    if not read_only:
+        settings.db_path.parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(settings.db_path), read_only=read_only)
     con.execute(f"SET memory_limit = '{settings.duckdb_memory_limit}'")
     con.execute(f"SET threads = {int(settings.duckdb_threads)}")
     return con
+
+
+def connect_readonly_with_retry(
+    settings: Settings,
+    retries: int = 6,
+    delay_s: float = 10.0,
+) -> duckdb.DuckDBPyConnection:
+    """Open DuckDB strictly read-only, retrying on transient write-lock conflicts."""
+    if not settings.db_path.exists():
+        raise FileNotFoundError(f"database not found: {settings.db_path}")
+    for attempt in range(max(1, retries)):
+        try:
+            return connect(settings, read_only=True)
+        except duckdb.IOException as exc:
+            msg = str(exc).lower()
+            is_lock = any(tok in msg for tok in ("lock", "conflict", "busy"))
+            if is_lock and attempt + 1 < retries:
+                time.sleep(delay_s)
+                continue
+            raise
 
 
 def current_version(con: duckdb.DuckDBPyConnection) -> int:

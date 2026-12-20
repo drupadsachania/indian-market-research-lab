@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections import Counter
+from pathlib import Path
 
 from imrl import db, registry, storage, validation
 from imrl.config import load_settings, utc_now
@@ -87,6 +89,9 @@ def cmd_load(settings, con, log, args) -> int:
                 print(f"  REJECTED {name} {r.get('obs_date')}: {r['detail']}")
             details.append(f"{name}: {len(results)} files, {inserted:,} rows inserted, "
                            f"{quarantined} rows quarantined, {len(rejected)} files rejected")
+        bf = nse_index_close.backfill_valuations(settings, con)
+        if bf:
+            details.append(f"nse_index_valuations_backfill: {bf:,} rows")
         ctx.detail = "; ".join(details)
         print("load: " + "\n      ".join(details))
     return 1 if rejected_total else 0
@@ -108,8 +113,8 @@ def cmd_coverage(settings, con, log, args) -> int:
 
 def cmd_analytics(settings, con, log, args) -> int:
     import time
-    from imrl.market import (breadth, correlations, derivatives, etf_tracking, ipo, performance, regimes, report,
-                             returns, snapshot, stylized, volume)
+    from imrl.market import (breadth, correlations, derivatives, etf_tracking, forecast, ipo, performance,
+                             regimes, report, returns, snapshot, stylized, valuations, volume)
     with job_run(settings, con, "analytics", f"analytics:{utc_now().isoformat()}", logger=log) as ctx:
         steps = []
         for name, fn in (("returns", returns.build), ("periodic", performance.build_periodic),
@@ -118,7 +123,8 @@ def cmd_analytics(settings, con, log, args) -> int:
                          ("rotation", performance.build_rotation), ("concentration", performance.build_concentration),
                          ("correlations", correlations.build), ("regimes", regimes.build), ("volume", volume.build),
                          ("etf_tracking", lambda c: etf_tracking.build(c, settings)), ("ipo", ipo.build),
-                         ("derivatives", derivatives.build)):
+                         ("derivatives", derivatives.build), ("valuations", valuations.build),
+                         ("forecast", forecast.build)):
             t = time.perf_counter()
             res = fn(con)
             steps.append(f"{name}: {res} ({time.perf_counter() - t:.1f}s)")
@@ -177,7 +183,7 @@ def cmd_alpha(settings, con, log, args) -> int:
         boards = board.build(con, cfg, run_id, panels, out)
         locked = board.lock(settings, con, boards)
         bad = board.verify(settings, con)
-        path = areport.write(settings, con, run_id, cfg, boards, ipo_out, data_notes)
+        path = areport.write(settings, con, run_id, cfg, boards, ipo_out, data_notes, n_eff=out.get("n_eff"))
         counts = con.execute("SELECT status, count(*) FROM alpha_verdicts WHERE run_id = ? GROUP BY 1 ORDER BY 2 DESC",
                              [run_id]).fetchall()
         ctx.detail = (f"run {run_id}: {len(out['results'])} tests; " + ", ".join(f"{s} {n}" for s, n in counts) +
@@ -193,13 +199,14 @@ def cmd_news(settings, con, log, args) -> int:
     """Phase 5: load new feed snapshots, extract events (rules + FinBERT), link events to same-session
     moves, snapshot the relationship graph, write the event report. Fetching is done by imrl-fetch."""
     import time
-    from imrl.events import association, extract, graph, report as ereport, rules as R
+    from imrl.events import association, extract, graph, report as ereport, rules as R, sentiment_index
     from imrl.loaders import news_rss, nse_constituents
     with job_run(settings, con, "news", f"news:{utc_now().isoformat()}", logger=log) as ctx:
         steps = []
         for name, fn in (("load news", lambda: sum(r.get("rows_inserted", 0) for r in news_rss.load_pending(settings, con, ctx.run_id))),
                          ("load constituents", lambda: sum(r.get("rows_inserted", 0) for r in nse_constituents.load_pending(settings, con, ctx.run_id))),
                          ("extract events", lambda: extract.run(settings, con)),
+                         ("sentiment_index", lambda: sentiment_index.build(con)),
                          ("associate", lambda: association.build(con, R.Rules.load(settings, con))),
                          ("graph", lambda: graph.build(settings, con, R.Rules.load(settings, con)))):
             t = time.perf_counter()
@@ -253,9 +260,36 @@ def cmd_dashboard(settings, con, log, args) -> int:
     return 0
 
 
+def cmd_pulse(settings, con, log, args) -> int:
+    from imrl import pulse
+
+    if getattr(args, "read_only", False) and not args.out and not args.summary_json:
+        print("--read-only requires --out <path> or --summary-json (will not write into storage/)")
+        return 2
+
+    data = pulse.collect(con, root=settings.root)
+    written_path: Path | None = None
+    if args.out or not getattr(args, "read_only", False):
+        html_text = pulse.render(data, artifact_mode=bool(getattr(args, "artifact", False)))
+        target = Path(args.out) if args.out else (settings.reports_dir / "market_pulse.html")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(html_text, encoding="utf-8")
+        written_path = target
+        if not getattr(args, "summary_json", False):
+            print(f"market pulse written: {target}")
+
+    if getattr(args, "summary_json", False):
+        print(json.dumps(pulse.summarize(data), ensure_ascii=False))
+
+    if args.open and written_path is not None:
+        import os
+        os.startfile(written_path)
+    return 0
+
+
 COMMANDS = {"init": cmd_init, "status": cmd_status, "validate": cmd_validate, "export-parquet": cmd_export,
             "register-raw": cmd_register_raw, "load": cmd_load, "coverage": cmd_coverage,
-            "dashboard": cmd_dashboard, "analytics": cmd_analytics, "patterns": cmd_patterns,
+            "dashboard": cmd_dashboard, "pulse": cmd_pulse, "analytics": cmd_analytics, "patterns": cmd_patterns,
             "news": cmd_news, "review-export": cmd_review_export, "review-import": cmd_review_import,
             "models": cmd_models, "alpha": cmd_alpha}
 
@@ -274,13 +308,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--open", action="store_true", help="dashboard: open the file in the default browser")
     ap.add_argument("--file", help="review-import: the review JSON written by the reviewer")
     ap.add_argument("--limit", type=int, help="review-export: maximum items in the batch (default 120)")
+    ap.add_argument("--read-only", action="store_true", help="pulse: open DuckDB strictly read-only with lock retry")
+    ap.add_argument("--artifact", action="store_true", help="pulse: render HTML in artifact mode (no :root block)")
+    ap.add_argument("--out", help="pulse: write HTML to custom output path")
+    ap.add_argument("--summary-json", action="store_true", help="pulse: print compact JSON summary to stdout")
     args = ap.parse_args(argv)
     settings = load_settings(args.root)
-    settings.ensure_dirs()
-    if args.command == "compact":  # needs exclusive access: no connection may be open
-        return _compact(settings)
-    log = setup_logging(settings, console=False)
-    con = db.connect(settings)
+    if args.read_only:
+        if args.command != "pulse":
+            print("--read-only is only supported with the pulse command")
+            return 2
+        log = None
+        con = db.connect_readonly_with_retry(settings)
+    else:
+        settings.ensure_dirs()
+        if args.command == "compact":  # needs exclusive access: no connection may be open
+            return _compact(settings)
+        log = setup_logging(settings, console=False)
+        con = db.connect(settings)
     try:
         if args.command != "init" and db.current_version(con) < db.SCHEMA_VERSION:
             print(f"database schema v{db.current_version(con)} is behind v{db.SCHEMA_VERSION}; "

@@ -132,3 +132,45 @@ def test_real_nse_file_end_to_end(settings, con):
     close = con.execute("SELECT close FROM stg WHERE instrument_id='NSE_IDX:NIFTY_50'").fetchone()[0]
     assert close == 25030.35  # matches the raw file
     assert validation.check_price_bars(con, "stg", settings, TODAY) == []
+
+
+def test_split_with_prev_close_published_is_not_flagged(settings, con):
+    _staging(con)
+    iid = "NSE:EQ:INE000000001"
+    con.execute("INSERT INTO instruments VALUES (?, 'Test Co', 'equity', 'eq', 'NSE', 'nse_cm_bhavcopy', "
+                "'TESTCO', 'INE000000001', 'INR', 'daily', TRUE, 't')", [iid])
+    con.execute("INSERT INTO stg VALUES (?, '2026-11-05', 200, 200, 200, 200, 0, 0, 'nse_cm_bhavcopy', 'daily', "
+                "NULL, TIMESTAMP '2026-11-07 12:00:00', 'unchecked', 'f', '0.1.0')", [iid])
+    con.execute("INSERT INTO stg VALUES (?, '2026-11-06', 101, 101, 101, 101, 0, 0, 'nse_cm_bhavcopy', 'daily', "
+                "NULL, TIMESTAMP '2026-11-07 12:00:00', 'unchecked', 'f', '0.1.0')", [iid])
+    con.execute("INSERT INTO cm_bar_extras VALUES (?, '2026-11-06', 'nse_cm_bhavcopy', 'TESTCO', 'EQ', "
+                "'INE000000001', 100.0, NULL, 1)", [iid])
+    outliers = [i for i in validation.check_price_bars(con, "stg", settings, TODAY) if i.check == "return_outlier"]
+    assert outliers == []
+
+
+def test_volatility_index_uses_higher_return_outlier_threshold(settings, con):
+    _staging(con)
+    _bar(con, "NSE_IDX:INDIA_VIX", "2026-11-04", 10.0, 10.5, 9.5, 10.0)
+    _bar(con, "NSE_IDX:INDIA_VIX", "2026-11-05", 12.2, 12.5, 11.8, 12.2)   # +20% (ln=0.199) <= 0.35: ok
+    _bar(con, "NSE_IDX:INDIA_VIX", "2026-11-06", 18.0, 18.5, 17.5, 18.0)   # ln(18/12.2)=0.389 > 0.35: flagged
+    outliers = [i.record_key.split("|")[1]
+                for i in validation.check_price_bars(con, "stg", settings, TODAY)
+                if i.check == "return_outlier"]
+    assert outliers == ["2026-11-06"]
+
+
+def test_returns_quality_keeps_legitimate_move_and_flags_unadjusted_bonus(con):
+    from imrl.market import returns
+    iid = "NSE:EQ:INE000000002"
+    con.execute("INSERT INTO instruments VALUES (?, 'Move Co', 'equity', 'eq', 'NSE', 'nse_cm_bhavcopy', "
+                "'MOVECO', 'INE000000002', 'INR', 'daily', TRUE, 't')", [iid])
+    for d, c, q in [("2026-11-04", 100.0, "validated"),
+                    ("2026-11-05", 119.0, "flagged"),     # +19% move (ln=0.174 <= 0.35): stays validated
+                    ("2026-11-06", 42.84, "flagged")]:    # -64% unadjusted bonus (|ln|=1.02 > 0.60): flagged
+        con.execute("INSERT INTO price_bars VALUES (?,?,?,?,?,?,0,0,'nse_cm_bhavcopy','daily',NULL,"
+                    "TIMESTAMP '2026-11-07 12:00:00',?,'f','0.1.0')", [iid, d, c, c, c, c, q])
+    returns.build(con)
+    got = [(str(d), q) for d, q in con.execute(
+        "SELECT obs_date, quality FROM returns_daily ORDER BY obs_date").fetchall()]
+    assert got == [("2026-11-05", "validated"), ("2026-11-06", "flagged")]

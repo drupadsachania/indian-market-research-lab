@@ -187,3 +187,42 @@ sentiment:
   model: ProsusAI/finbert
   direction_min: 0.60
   high_confidence_min: 0.85
+
+# v3: macro/policy categories use deterministic phrase calibration before falling back to FinBERT.
+macro_categories: [rbi_policy, economic_release, global_economy, government_policy, geopolitics]
+
+macro_tone_rules:
+  negative:
+    - rate hike
+    - hike rates
+    - raise rates
+    - bps hike
+    - hawkish
+    - tightening
+    - yield jumps
+    - yield surges
+    - tariff threat
+    - tariffs
+    - inflation rises
+    - inflation surges
+    - rupee slips
+    - rupee falls
+    - outflows
+    - sell-off
+    - selloff
+    - crash
+    - crashes
+    - war
+    - sanctions
+  positive:
+    - rate cut
+    - cut rates
+    - dovish
+    - inflation eases
+    - inflation cools
+    - record inflow
+    - fpi inflow
+    - foreign investors return
+    - trade deal
+    - gdp beats
+    - growth accelerates

@@ -78,9 +78,8 @@ class Period:
 
 
 def eligible(p: Panel, t: int, ucfg: dict) -> np.ndarray:
-    """Universe membership at signal date t, from data up to t, plus tradability at t+1."""
-    nxt = t + 1
-    ok = ~np.isnan(p.close[t]) & ~np.isnan(p.close[nxt]) & p.eq[t]
+    """Universe membership at signal date t, strictly from data up to and including t."""
+    ok = ~np.isnan(p.close[t]) & p.eq[t]
     if p.kind == "stocks":
         lo = max(0, t - 59)
         traded = (~np.isnan(p.close[lo:t + 1])).sum(0)
@@ -110,7 +109,8 @@ def evaluate(p: Panel, name: str, h: int, cfg: Config, round_trip_fn) -> list[Pe
         idx = np.flatnonzero(ok)
         if len(idx) >= min_n:
             win = p.r[t + cfg.lag + 1:t + cfg.lag + 1 + h, idx]
-            g = np.expm1(np.nansum(win, 0))
+            tradable = ~np.isnan(p.close[t + cfg.lag, idx])
+            g = np.where(tradable, np.expm1(np.nansum(win, 0)), 0.0)
             sig = s[idx]
             ic = float(sps.spearmanr(sig, g).statistic)
             lab = quantile_labels(sig, k)
@@ -173,6 +173,7 @@ class Summary:
     q_excess: list
     se_method: str
     net_series: list = field(default_factory=list)
+    net_pred_ci: tuple = (float("nan"), float("nan"))
 
 
 def _mean_test(y):
@@ -199,12 +200,13 @@ def summarise(per: list[Period], sample: str, leg: str, ppy: float) -> Summary:
     bench = np.array([x.bench_ret for x in per])
     k = len(per[0].q_excess)
     sd = float(np.nanstd(net, ddof=1)) if len(net) > 1 else float("nan")
+    pred_ci = sharpe.predictive_interval(net)
     return Summary(sample, per[0].signal_date, per[-1].exit_date, len(per), float(np.mean([x.universe_ret for x in per])),
                    mic, ict, icp, float(np.mean(ics > 0)), leg, float(gross.mean()), m, se, tt, pp,
                    (m - 1.96 * se, m + 1.96 * se), float(np.mean(net > 0)), float(np.nanmean(legret - bench)),
                    float(np.mean([x.turnover[leg] for x in per])), float(cost.mean()), m * ppy,
                    (m / sd * np.sqrt(ppy)) if sd and sd > 0 else float("nan"),
-                   [float(np.mean([x.q_excess[q] for x in per])) for q in range(k)], meth, list(map(float, net)))
+                   [float(np.mean([x.q_excess[q] for x in per])) for q in range(k)], meth, list(map(float, net)), pred_ci)
 
 
 def split_samples(per: list[Period], split: date) -> dict[str, list[Period]]:
@@ -298,7 +300,30 @@ def run(con: duckdb.DuckDBPyConnection, cfg: Config, panels: dict[str, Panel]) -
     sr_ann = np.array([sharpe.sharpe(results[k]["full"].net_series) * np.sqrt(ppy[k]) for k in keys])
     var_sr = float(np.nanvar(sr_ann, ddof=1)) if np.isfinite(sr_ann).sum() > 1 else float("nan")
     n_trials = len(keys)
-    emax_ann = sharpe.expected_max_sr(var_sr, n_trials)
+    # Effective number of independent trials N_eff via monthly-aligned net return correlations.
+    monthly = {}
+    for k in keys:
+        leg = results[k]["full"].leg
+        q_idx = -1 if leg == "top" else 0
+        m_map = {}
+        for per in periods[k]:
+            ym = (per.exit_date.year, per.exit_date.month)
+            m_map[ym] = m_map.get(ym, 0.0) + (per.q_excess[q_idx] - per.cost[leg])
+        monthly[k] = m_map
+    all_months = sorted({ym for m in monthly.values() for ym in m})
+    corr = np.eye(n_trials)
+    if len(all_months) >= 3 and n_trials > 1:
+        mat = np.array([[monthly[k].get(ym, np.nan) for ym in all_months] for k in keys], float)
+        for i in range(n_trials):
+            for j in range(i + 1, n_trials):
+                ok = np.isfinite(mat[i]) & np.isfinite(mat[j])
+                if ok.sum() >= 3 and np.std(mat[i, ok]) > 0 and np.std(mat[j, ok]) > 0:
+                    c_ij = float(np.corrcoef(mat[i, ok], mat[j, ok])[0, 1])
+                    corr[i, j] = corr[j, i] = c_ij
+                else:
+                    corr[i, j] = corr[j, i] = 0.0
+    n_eff = sharpe.effective_trials(corr)
+    emax_ann = sharpe.expected_max_sr(var_sr, n_eff)
 
     run_id = uuid.uuid4().hex
     as_of = max(p.dates[-1] for p in panels.values())
@@ -323,4 +348,4 @@ def run(con: duckdb.DuckDBPyConnection, cfg: Config, panels: dict[str, Panel]) -
                         [[run_id, sid, u, hname, x.signal_date, x.entry_date, x.exit_date, x.n, _clean(x.ic),
                           _clean(x.q_excess), _clean(x.universe_ret), _clean(x.bench_ret), _clean(x.cost[summ['full'].leg])]
                          for x in periods[k]])
-    return run_id, {"periods": periods, "results": results, "verdicts": verdicts}
+    return run_id, {"periods": periods, "results": results, "verdicts": verdicts, "n_eff": n_eff}

@@ -41,7 +41,7 @@ def psr(x, sr_star: float = 0.0) -> float:
     return float(sps.norm.cdf((sr - sr_star) * math.sqrt(n - 1) / math.sqrt(denom)))
 
 
-def expected_max_sr(sr_variance: float, n_trials: int) -> float:
+def expected_max_sr(sr_variance: float, n_trials: float) -> float:
     if n_trials < 2 or not np.isfinite(sr_variance) or sr_variance <= 0:
         return 0.0
     z1 = sps.norm.ppf(1 - 1 / n_trials)
@@ -49,5 +49,36 @@ def expected_max_sr(sr_variance: float, n_trials: int) -> float:
     return float(math.sqrt(sr_variance) * ((1 - EULER_GAMMA) * z1 + EULER_GAMMA * z2))
 
 
-def dsr(x, sr_variance: float, n_trials: int) -> float:
+def dsr(x, sr_variance: float, n_trials: float) -> float:
     return psr(x, expected_max_sr(sr_variance, n_trials))
+
+
+def effective_trials(corr: np.ndarray) -> float:
+    """Participation-ratio effective number of independent trials from a correlation matrix:
+    N_eff = N^2 / sum_{i,j} rho_{ij}^2, clamped to [1, N]."""
+    c = np.asarray(corr, float)
+    n = c.shape[0] if c.ndim == 2 else 0
+    if n <= 1:
+        return 1.0
+    c = np.where(np.isfinite(c), c, 0.0)
+    c = 0.5 * (c + c.T)
+    c = np.clip(c, -1.0, 1.0)
+    np.fill_diagonal(c, 1.0)
+    denom = float(np.sum(c ** 2))
+    if denom <= 0:
+        return float(n)
+    return float(max(1.0, min(float(n), (n * n) / denom)))
+
+
+def predictive_interval(x, alpha: float = 0.05) -> tuple[float, float]:
+    """Per-period predictive interval: mean +/- t_{1-alpha/2, n-1} * sd * sqrt(1 + 1/n)."""
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    if n < 2:
+        return float("nan"), float("nan")
+    m = float(np.mean(x))
+    sd = float(np.std(x, ddof=1))
+    tcrit = float(sps.t.ppf(1.0 - alpha / 2.0, n - 1))
+    half = tcrit * sd * math.sqrt(1.0 + 1.0 / n)
+    return m - half, m + half

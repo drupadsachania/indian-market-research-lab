@@ -68,7 +68,19 @@ def build(con, cfg: engine.Config, run_id: str, panels: dict[str, Panel], out: d
             if len(idx) < cfg.quantiles * 2:
                 continue
             P = {sid: (sps.rankdata(v[idx]) - 0.5) / len(idx) for sid, v in pct.items()}
-            comp = np.mean(np.vstack(list(P.values())), 0)
+            sids = sorted(P)
+            mat = np.vstack([P[sid] for sid in sids])
+            if len(sids) > 1:
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    corr = np.corrcoef(mat)
+                corr = np.where(np.isfinite(corr), corr, 0.0)
+                np.fill_diagonal(corr, 1.0)
+                w_raw = 1.0 / np.maximum(np.maximum(corr, 0.0).sum(axis=1), 1e-12)
+                w = w_raw / w_raw.sum()
+            else:
+                w = np.ones(1, float)
+            comp = (w[:, None] * mat).sum(axis=0)
+            weights = {sid: round(float(wi), 3) for sid, wi in zip(sids, w)}
             order = np.argsort(-comp)
             n_top = max(1, len(idx) // cfg.quantiles)
             n_show = min(n_top, cfg.board["max_names"])
@@ -90,14 +102,16 @@ def build(con, cfg: engine.Config, run_id: str, panels: dict[str, Panel], out: d
                             [[run_id, p.dates[t], u, hname, level, r["rank"], r["instrument_id"], r["name"], r["composite"],
                               json.dumps(r["percentiles"]), r["median_turnover"], r["daily_vol"], r["round_trip_cost"],
                               ",".join(sorted(chosen)), r["market_cap"]] for r in rows])
-            oos = [chosen[sid]["out_of_sample"] for sid in chosen]
-            exp = float(np.mean([s.net for s in oos]))
-            lo = float(np.mean([s.net_ci[0] for s in oos]))
-            hi = float(np.mean([s.net_ci[1] for s in oos]))
+            oos = [chosen[sid]["out_of_sample"] for sid in sids]
+            exp = float(np.sum(w * np.array([s.net for s in oos])))
+            lo_vals = [s.net_pred_ci[0] if np.isfinite(s.net_pred_ci[0]) else s.net_ci[0] for s in oos]
+            hi_vals = [s.net_pred_ci[1] if np.isfinite(s.net_pred_ci[1]) else s.net_ci[1] for s in oos]
+            lo = float(np.sum(w * np.array(lo_vals)))
+            hi = float(np.sum(w * np.array(hi_vals)))
             members = [r["instrument_id"] for r in rows]
             est_cost = float(np.nanmean([r["round_trip_cost"] for r in rows if r["round_trip_cost"] is not None]))
             boards.append({"universe": u, "horizon": hname, "h": cfg.horizons[hname], "level": level,
-                           "as_of": p.dates[t], "signals": sorted(chosen), "rows": rows, "members": members,
+                           "as_of": p.dates[t], "signals": sids, "weights": weights, "rows": rows, "members": members,
                            "universe_members": [p.ids[i] for i in idx], "expected": exp, "ci": (lo, hi),
                            "est_cost": est_cost, "n_universe": len(idx)})
     return boards

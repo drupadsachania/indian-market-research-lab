@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from imrl.alpha import costs
+from imrl.alpha import costs, engine
 
 LEVEL = {"validated_oos": "validated out of sample", "weakened_oos": "WEAKENED (same sign out of sample, not significant)",
          "candidate_oos": "CANDIDATE: post-hoc tier, out-of-sample evidence only; forward tracking is the test"}
@@ -18,13 +18,19 @@ def _num(x, d=3):
     return "" if x is None else f"{x:+.{d}f}"
 
 
-def write(settings, con, run_id: str, cfg, boards: list[dict], ipo_out: dict, data_notes: dict | None = None) -> Path:
+def write(settings, con, run_id: str, cfg, boards: list[dict], ipo_out: dict,
+          data_notes: dict | None = None, n_eff: float | None = None) -> Path:
     as_of, n_tests = con.execute("SELECT data_as_of, n_tests FROM alpha_runs WHERE run_id = ?", [run_id]).fetchone()
-    L = [f"# Opportunity research, alpha-v1 (data to {as_of})", "",
+    has_div = bool(data_notes and data_notes.get("dividends"))
+    ret_desc = ("Stock returns are total returns (dividends reinvested on ex-date); sector indices are price returns; "
+                "all returns are **net of trading costs**: " if has_div
+                else "All returns are price returns (dividends excluded) and **net of trading costs**: ")
+    neff_txt = f" (effective independent trials $N_{{\\text{{eff}}}} = {n_eff:.1f}$)" if n_eff is not None else ""
+    L = [f"# Opportunity research, {engine.METHOD_VERSION} (data to {as_of})", "",
          "Each signal was fixed in `config/alpha.yaml` (pre-registered 2026-11-14) before it was evaluated. "
-         "Positions are taken one full session after the signal and held for the horizon. All returns are price "
-         "returns (dividends excluded) and **net of trading costs**: " + costs.describe(cfg.costs) + ". "
-         f"{n_tests} tests were run, so the Deflated Sharpe Ratio (DSR) corrects for picking the best of {n_tests}. "
+         "Positions are taken one full session after the signal and held for the horizon. " + ret_desc +
+         costs.describe(cfg.costs) + ". "
+         f"{n_tests} tests were run{neff_txt}, so the Deflated Sharpe Ratio (DSR) corrects for multiple testing. "
          "This is evidence about groups of instruments in the past, not a forecast for any one name and not advice.", ""]
     if data_notes:
         tr = (f"**total returns** (dividends reinvested on the ex-date: {data_notes.get('dividends', 0):,} dividends applied, "
@@ -78,10 +84,12 @@ def write(settings, con, run_id: str, cfg, boards: list[dict], ipo_out: dict, da
         L += ["No signal reached the evidence levels in `config/alpha.yaml`, so there is "
               "nothing to rank. That is a result, not a gap: with these signals and costs, history gives no edge.", ""]
     for b in boards:
+        w_txt = (", ".join(f"{s} ({b['weights'][s]:.0%})" for s in b["signals"])
+                 if b.get("weights") else ", ".join(b["signals"]))
         L += [f"### {b['universe']}, {b['horizon']} ({LEVEL[b['level']]})", "",
-              f"Signals: {', '.join(b['signals'])}. Universe today: {b['n_universe']} instruments. "
+              f"Signals (decorrelated weights): {w_txt}. Universe today: {b['n_universe']} instruments. "
               f"Historical out-of-sample net excess of such a basket: {_pct(b['expected'])} per period "
-              f"(mean of the signals' 95% CIs: [{_pct(b['ci'][0])}, {_pct(b['ci'][1])}]). "
+              f"(95% per-period predictive range: [{_pct(b['ci'][0])}, {_pct(b['ci'][1])}]). "
               f"Estimated round-trip cost of this basket: {b['est_cost']:.2%}. "
               "Individual names vary far more than the basket average.", "",
               "| # | Name | Composite | Signal percentiles | Market cap (Rs cr) | Median traded value (Rs cr) | Daily vol | Round trip |",

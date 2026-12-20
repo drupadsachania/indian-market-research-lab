@@ -81,21 +81,34 @@ def check_price_bars(con, table: str, settings: Settings, today: date | None = N
     # Day-over-day returns only between CONSECUTIVE sessions. A session is any date on which the
     # source has bars (in this table or already stored). Comparing across a gap would turn a
     # multi-month change into a fake one-day spike (seen with Nifty IPO: Apr 2023 -> Jul 2024).
-    for k, r in _q(con, f"""
+    has_extras = con.execute(
+        "SELECT count(*) FROM information_schema.tables WHERE table_name = 'cm_bar_extras'"
+    ).fetchone()[0] > 0
+    vix_thresh = max(settings.outlier_abs_log_return, 0.35)
+    std_thresh = settings.outlier_abs_log_return
+    base_expr = "coalesce(NULLIF(e.prev_close_published, 0), x.prev)" if has_extras else "x.prev"
+    extras_join = "LEFT JOIN cm_bar_extras e USING (instrument_id, obs_date, source_id)" if has_extras else ""
+    for k, r, thresh in _q(con, f"""
         WITH sessions AS (SELECT DISTINCT source_id, obs_date FROM {t}
                           UNION SELECT DISTINCT source_id, obs_date FROM price_bars),
              s AS (SELECT source_id, obs_date,
                           lag(obs_date) OVER (PARTITION BY source_id ORDER BY obs_date) AS prev_session
                    FROM sessions),
-             x AS (SELECT {key} AS k, source_id, obs_date, close,
+             x AS (SELECT {key} AS k, instrument_id, source_id, obs_date, close,
                           lag(close) OVER (PARTITION BY instrument_id, source_id ORDER BY obs_date) AS prev,
                           lag(obs_date) OVER (PARTITION BY instrument_id, source_id ORDER BY obs_date) AS prev_date
                    FROM {t} WHERE close > 0)
-        SELECT x.k, ln(x.close / x.prev) FROM x JOIN s USING (source_id, obs_date)
-        WHERE x.prev > 0 AND x.prev_date = s.prev_session AND abs(ln(x.close / x.prev)) > ?
-        ORDER BY 1""", [settings.outlier_abs_log_return]):
+        SELECT x.k, ln(x.close / {base_expr}),
+               CASE WHEN i.asset_class = 'volatility_index' THEN ? ELSE ? END AS thresh
+        FROM x
+        JOIN s USING (source_id, obs_date)
+        {extras_join}
+        LEFT JOIN instruments i USING (instrument_id)
+        WHERE {base_expr} > 0 AND x.prev_date = s.prev_session
+          AND abs(ln(x.close / {base_expr})) > CASE WHEN i.asset_class = 'volatility_index' THEN ? ELSE ? END
+        ORDER BY 1""", [vix_thresh, std_thresh, vix_thresh, std_thresh]):
         issues.append(Issue("return_outlier", table, "warning", k,
-                            f"daily log return {r:+.4f} exceeds ±{settings.outlier_abs_log_return}"))
+                            f"daily log return {r:+.4f} exceeds ±{thresh}"))
     return issues
 
 
