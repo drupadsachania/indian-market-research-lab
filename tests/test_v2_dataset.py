@@ -585,9 +585,12 @@ def test_colab_notebook_valid_json_and_no_holdout_scoring():
     assert len(nb["cells"]) >= 10
     cell1_src = "".join(nb["cells"][1]["source"])
     cell3_src = "".join(nb["cells"][3]["source"])
+    cell4_src = "".join(nb["cells"][4]["source"])
     src_all = "\n".join("".join(c["source"]) for c in nb["cells"])
     assert "transformers>=4.46,<5" not in cell1_src
     assert "val_y_t = np.array" in cell3_src
+    for sym in ("def set_seed", "def build_optimizer_grouped_params", "def masked_phase1_loss", "train_ds = NewsV2Dataset(train_df)"):
+        assert sym in cell4_src
     assert "evaluate_phase1_gates" not in src_all
     assert "test_mask = df['split'] == 'test'" in src_all
     assert "Vansh180/FinBERT-India-v1" in src_all
