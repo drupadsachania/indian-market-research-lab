@@ -25,6 +25,15 @@ D0, D1, D2 = date(2026, 11, 4), date(2026, 11, 5), date(2026, 11, 6)
     ("INTERIM DIVIDEND RS 2 AND BONUS 1:1", {"bonus": 0.5}),
     ("INTDIV - RS 4 PER SH", {}),
     ("BONUS", {}),
+    # abbreviations in NSE's 2015-2021 files
+    ("BON 1:2/DIV-RS 1.10 PS", {"bonus": 2 / 3}),
+    ("BON-1:25/SPLIT RS10TORS.5", {"bonus": 25 / 26, "split": 0.5}),
+    ("BON 1:1/SPLIT RS.10TORS.2", {"bonus": 0.5, "split": 0.2}),
+    ("BON1:1/FVSPLTFRMRS5TORS2", {"bonus": 0.5, "split": 0.4}),
+    ("AGM/DIVRS10/STK SPT10 TO1", {"split": 0.1}),
+    ("BON 1 DVR : 4 EQ SHARES", {}),
+    ("BONDS 1:2", {}),
+    ("AGM/DIV-RS 25+SPL DIV-RS5", {}),
 ])
 def test_ca_factors_parse(purpose, expected):
     got = returns.ca_factors(purpose)
@@ -69,6 +78,19 @@ def test_small_bonus_ex_date_is_adjusted_not_a_fake_fall(con):
     assert f is None and q == "flagged"                                   # -49.5% unadjusted, bonus sighting nearby
     other = con.execute("SELECT count(*) FROM returns_daily WHERE obs_date = ? AND ca_factor IS NOT NULL", [D1]).fetchone()[0]
     assert other == 0                                                     # only the ex-date itself is adjusted
+
+
+def test_abbreviated_bonus_filed_under_a_dividend_is_applied(con):
+    # HINDPETRO 2017-07-11 and DWARKESH 2017-08-10 were classified 'dividend' and spelt 'BON' / 'SPT'
+    _stock(con, "NSE:EQ:INE000000041", "BONDIV", [(D0, 100.0, 99.0), (D1, 100.0, 100.0), (D2, 67.0, 100.0)])
+    _stock(con, "NSE:EQ:INE000000042", "SPTDIV", [(D0, 100.0, 99.0), (D1, 100.0, 100.0), (D2, 10.1, 100.0)])
+    _sighting(con, "BONDIV", D2, "BON 1:2/DIV-RS 1.10 PS", "dividend")
+    _sighting(con, "SPTDIV", D2, "AGM/DIVRS10/STK SPT10 TO1", "dividend")
+    returns.build(con)
+    got = {i: (r, q) for i, r, q in con.execute(
+        "SELECT instrument_id, ret_simple, quality FROM returns_daily WHERE obs_date = ?", [D2]).fetchall()}
+    assert got["NSE:EQ:INE000000041"] == (pytest.approx(0.005), "validated")
+    assert got["NSE:EQ:INE000000042"] == (pytest.approx(0.01), "validated")
 
 
 def test_sighting_on_a_day_without_the_drop_is_not_applied(con):

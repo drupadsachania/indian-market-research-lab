@@ -17,22 +17,23 @@ import math
 
 import duckdb
 
-from imrl.market.common import series, sessions
+from imrl.market.common import REGISTERED_STOCK_START, series, sessions
 
 METHOD_VERSION = "listings-v3"   # v2: excludes '-' suffix symbols (rights entitlements etc.); v3: bonus/split-adjusted base
 HORIZONS = {"1w": 5, "1m": 21, "3m": 63}
 BENCH = "NSE_IDX:NIFTY_500"
 
 
-def build(con: duckdb.DuckDBPyConnection) -> int:
+def build(con: duckdb.DuckDBPyConnection, start=REGISTERED_STOCK_START) -> int:
+    """Listings on or after `start`, detected from bars on or after `start` only (registered definition)."""
     cal = sessions(con)
     pos = {d: i for i, d in enumerate(cal)}
-    cm_start = con.execute("SELECT min(obs_date) FROM cm_bar_extras").fetchone()[0]
+    cm_start = con.execute("SELECT min(obs_date) FROM cm_bar_extras WHERE obs_date >= ?", [start]).fetchone()[0]
     buffer_end = sorted(d for d in cal if d >= cm_start)[15]
     listings = con.execute("""
         WITH first_isin AS (SELECT isin, min(obs_date) AS d FROM cm_bar_extras WHERE isin LIKE 'INE%'
-                            AND series IN ('EQ','BE','BZ','SM','ST','SZ') GROUP BY 1),
-             first_sym AS (SELECT symbol, min(obs_date) AS d FROM cm_bar_extras GROUP BY 1),
+                            AND series IN ('EQ','BE','BZ','SM','ST','SZ') AND obs_date >= ? GROUP BY 1),
+             first_sym AS (SELECT symbol, min(obs_date) AS d FROM cm_bar_extras WHERE obs_date >= ? GROUP BY 1),
              day1 AS (SELECT e.isin, e.symbol, e.series, e.instrument_id, e.obs_date, p.open, p.close, p.volume,
                              row_number() OVER (PARTITION BY e.isin ORDER BY e.source_id = 'nse_cm_bhavcopy' DESC) rn
                       FROM cm_bar_extras e JOIN first_isin f ON f.isin = e.isin AND f.d = e.obs_date
@@ -40,7 +41,7 @@ def build(con: duckdb.DuckDBPyConnection) -> int:
         SELECT d.isin, d.symbol, CASE WHEN d.series IN ('SM','ST','SZ') THEN 'SME' ELSE 'Main board' END, d.obs_date,
                d.open, d.close
         FROM day1 d JOIN first_sym s ON s.symbol = d.symbol AND s.d = d.obs_date
-        WHERE d.rn = 1 AND d.obs_date >= ? AND d.symbol NOT LIKE '%-%' ORDER BY d.obs_date""", [buffer_end]).fetchall()
+        WHERE d.rn = 1 AND d.obs_date >= ? AND d.symbol NOT LIKE '%-%' ORDER BY d.obs_date""", [start, start, buffer_end]).fetchall()
     bench = series(con, BENCH)
     con.execute("""CREATE OR REPLACE TABLE ipo_listings (isin VARCHAR, symbol VARCHAR, segment VARCHAR, list_date DATE,
         day1_open DOUBLE, day1_close DOUBLE, day1_ret DOUBLE, ret_1w DOUBLE, ret_1m DOUBLE, ret_3m DOUBLE,

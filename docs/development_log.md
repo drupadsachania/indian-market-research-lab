@@ -1,5 +1,33 @@
 # Development log
 
+## 2026-12-26: 2015-2021 stock backfill (data task D1)
+
+* **Data:** `nse_cm_bhavcopy_legacy` and `nse_pr_archive` fetched for 2015-11-02 to 2021-11-05, plus the
+  12-24 Dec 2026 gap for prices, indices, F&O and PR. 1,488 old sessions, 2,571,945 bars, 4,189 securities.
+  506 companies traded in 2016 are gone by Dec 2026 and are kept (no survivorship bias).
+* **Registered studies are pinned to their original window.** `REGISTERED_STOCK_START` (2021-11-08, in
+  `market/common.py`) bounds the alpha panel, the new-listings table and the gold ETF pattern. Without it the next
+  `imrl alpha` would have mixed 2015-2021 into results registered on data from Nov 2021. On a copy of the database,
+  before and after: returns, breadth, listings, mood composite, alpha and pattern result tables are identical.
+* **No signal or strategy statistic was computed on the new years.** They are the development window of the
+  registered stock hypotheses; a study that uses them must be registered first.
+* **Two loader/parser gaps in old NSE files, fixed:**
+  * `cm13JUL2020bhav.csv` dates its rows `13-Jul-20` (read as year 20, file rejected). Two-digit years are now read
+    as 20xx; the date must still equal the requested one. Its closes and previous closes match both neighbouring days.
+  * Bonus/split texts such as `BON 1:2/DIV-RS 1.10 PS` and `STK SPT10 TO1` were missed or half-applied: 12 ex-dates
+    in 2016-2018 changed, e.g. BAJFINANCE 2016-09-08 -49.0% -> +2.1%. No return after 8 Nov 2021 changed, so the
+    method version stays `returns-v2`.
+* **Checks:** no missing session against the Nifty 50 calendar, no impossible bar or duplicate; NSE's published previous
+  close equals the stored one on all 2.1 million EQ rows. The turnover-weighted return of the 500 most traded
+  stocks correlates 0.91-0.98 a year with the Nifty 500, the same as in the years already loaded.
+* **Known limits:** demergers and rights issues are not adjusted. Most demergers are flagged and excluded, but some
+  moves stay `validated` (KPIT 2019-01-24 -40.5%, IDEA 2019-03-29 -37.1%, M&MFIN 2020-07-22 -32.5%). 581 old
+  returns are flagged, 569 of them in stocks under Rs 5. The CONCOR 2018-06-26 split text is cut off, so it is flagged.
+  NSE has no index file for 2015-12-01 and 2016-06-20. The PR file for 2018-01-02 duplicates another day's.
+* **Load order matters:** load old files in one date-ordered pass. Loading single days out of order created false
+  price-jump flags.
+* **Tests:** 195 passed under `pytest -W error`.
+
 ## 2026-12-20: BSE feeds, BSE classification rules and BSE notice timestamps
 
 * **New sources:** `bse_announcements` and `bse_notices` (RSS, official). They arrived with the FinBERT-India-v2

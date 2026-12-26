@@ -14,6 +14,8 @@ from datetime import date
 import duckdb
 import numpy as np
 
+from imrl.market.common import REGISTERED_STOCK_START
+
 STOCK_SOURCES = ("nse_cm_bhavcopy", "nse_cm_bhavcopy_legacy")
 
 
@@ -44,12 +46,16 @@ def _dates(arr) -> list[date]:
     return [d.astype("datetime64[D]").item() for d in np.asarray(arr)]
 
 
-def load_stocks(con: duckdb.DuckDBPyConnection, bench_id: str = "NSE_IDX:NIFTY_500") -> Panel:
+def load_stocks(con: duckdb.DuckDBPyConnection, bench_id: str = "NSE_IDX:NIFTY_500",
+                start: date = REGISTERED_STOCK_START) -> Panel:
+    """Bars before `start` are ignored, so the 2015-2021 backfill cannot enter the pre-registered samples."""
     src = ", ".join(f"'{s}'" for s in STOCK_SOURCES)
-    cal = con.execute(f"SELECT DISTINCT obs_date FROM price_bars WHERE source_id IN ({src}) ORDER BY 1").fetchnumpy()["obs_date"]
+    cal = con.execute(f"SELECT DISTINCT obs_date FROM price_bars WHERE source_id IN ({src}) AND obs_date >= ? ORDER BY 1",
+                      [start]).fetchnumpy()["obs_date"]
     dates = _dates(cal)
     ids = [r[0] for r in con.execute(f"""SELECT DISTINCT instrument_id FROM cm_bar_extras
-                                         WHERE series = 'EQ' AND isin LIKE 'INE%' AND source_id IN ({src}) ORDER BY 1""").fetchall()]
+                                         WHERE series = 'EQ' AND isin LIKE 'INE%' AND source_id IN ({src})
+                                           AND obs_date >= ? ORDER BY 1""", [start]).fetchall()]
     names = dict(con.execute("SELECT instrument_id, name FROM instruments").fetchall())
     T, N = len(dates), len(ids)
     con.execute("CREATE OR REPLACE TEMP TABLE _alpha_ids AS SELECT unnest(?::VARCHAR[]) AS instrument_id, "
@@ -76,12 +82,13 @@ def load_stocks(con: duckdb.DuckDBPyConnection, bench_id: str = "NSE_IDX:NIFTY_5
     turn = np.full((T, N), np.nan)
     eq = np.zeros((T, N), bool)
     r[di, ii] = np.asarray(a["ret_log"], float)
+    r[:1] = np.nan                 # the first session's return belongs to the day before the window
     close[di, ii] = np.asarray(a["close"], float)
     turn[di, ii] = np.asarray(a["turnover"], float)
     eq[di, ii] = np.asarray(a["eq"], bool)
     n_flagged = con.execute(
-        f"SELECT count(*) FROM returns_daily WHERE source_id IN ({src}) AND quality != 'validated'"
-    ).fetchone()[0]
+        f"SELECT count(*) FROM returns_daily WHERE source_id IN ({src}) AND quality != 'validated' AND obs_date >= ?",
+        [start]).fetchone()[0]
     return Panel("stocks", dates, ids, [names.get(i, i) for i in ids], r, close, turn, eq, _bench(con, bench_id, dates),
                  meta={"n_flagged_returns": int(n_flagged)})
 

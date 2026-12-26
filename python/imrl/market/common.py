@@ -9,6 +9,10 @@ import duckdb
 import numpy as np
 
 CAL_INSTRUMENT = "NSE_IDX:NIFTY_50"   # sessions = dates NSE published index closes for Nifty 50
+# Stock studies registered in 2026 (alpha signals, new listings, gold ETF patterns) were defined on bhavcopy
+# history from this date. Bars for 2015-2021 were backfilled on 2026-12-26 (data task D1) for the registered
+# hypotheses' development window; these studies must not absorb them. A study on the longer history is a new one.
+REGISTERED_STOCK_START = date(2021, 11, 8)
 MIN_COVERAGE = 0.95                   # a window return needs >= 95% of the window's sessions
 WINDOWS = [("1w", 7), ("1m", 30), ("3m", 91), ("6m", 182), ("1y", 365), ("3y", 1095), ("5y", 1826), ("ytd", None)]
 

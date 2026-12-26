@@ -88,8 +88,11 @@ def load_file(settings: Settings, con: duckdb.DuckDBPyConnection, file_id: str, 
         return _reject(con, file_id, run_id, [Issue("source_schema", LOADER, "error", file_id, f"missing {missing}")],
                        counts, f"source columns missing: {missing}")
     counts["rows_in_file"] = con.execute("SELECT count(*) FROM cm_raw").fetchone()[0]
-    dates = [r[0] for r in con.execute(
-        f"SELECT DISTINCT try_strptime(trim(\"{fmt['date']}\"), '{fmt['date_fmt']}')::DATE FROM cm_raw").fetchall()]
+    # NSE wrote a two-digit year in one legacy file (cm13JUL2020bhav.csv: '13-Jul-20', read as year 20).
+    # The date must still equal the requested one below.
+    dates = [r[0] for r in con.execute(f"""
+        SELECT DISTINCT CASE WHEN year(d) < 100 THEN (d + INTERVAL 2000 YEAR)::DATE ELSE d END
+        FROM (SELECT try_strptime(trim("{fmt['date']}"), '{fmt['date_fmt']}')::DATE AS d FROM cm_raw)""").fetchall()]
     if len(dates) != 1 or dates[0] is None:
         return _reject(con, file_id, run_id, [Issue("file_date", LOADER, "error", file_id, f"dates {dates}")],
                        counts, "bad or mixed dates")

@@ -15,7 +15,7 @@ from datetime import date
 
 import numpy as np
 
-from imrl.market.common import instrument_for_symbol, series, sessions
+from imrl.market.common import REGISTERED_STOCK_START, instrument_for_symbol, series, sessions
 from imrl.patterns.engine import Hypothesis, Sample
 
 NIFTY = "NSE_IDX:NIFTY_50"
@@ -259,7 +259,9 @@ def gold_equity_weakness(con) -> list:
     gold = instrument_for_symbol(con, "GOLDBEES")
     if not gold:
         return []
-    w_e, w_g = weekly(series(con, "NSE_IDX:NIFTY_500")), weekly(series(con, gold))
+    # registered on the ETF history from Nov 2021: the 2015-2021 backfill must not change the sample
+    g = {d: r for d, r in series(con, gold).items() if d > REGISTERED_STOCK_START}
+    w_e, w_g = weekly(series(con, "NSE_IDX:NIFTY_500")), weekly(g)
     closes = _closes(con, "NSE_IDX:NIFTY_500")
     wk = sorted(k for k in w_g if k in w_e and w_g[k][1] >= 3 and w_e[k][1] >= 3)
     # drawdown at the START of each week (last close of the previous week vs running max): point-in-time

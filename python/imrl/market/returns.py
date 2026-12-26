@@ -23,11 +23,13 @@ import duckdb
 METHOD_VERSION = "returns-v2"
 CM_SOURCES = ("nse_cm_bhavcopy", "nse_cm_bhavcopy_legacy")
 
-_BONUS = re.compile(r"BONUS\D{0,20}?(\d+)\s*:\s*(\d+)")
+# NSE's 2015-2021 files also write "BON 1:2" and "STK SPT10 TO1" (never "BOND")
+_BONUS = re.compile(r"BON(?:US|(?![A-Z]))\D{0,20}?(\d+)\s*:\s*(\d+)")
 # "<old face value> ... TO <new face value>"; NSE's text is often run together ("FRMRS 100", "5TO RE 1",
 # "CNSLDATNRE1 TO RS10"), so no word boundaries. A purpose with no value after TO is left unparsed.
 _FROM_TO = re.compile(r"(\d+(?:\.\d+)?)\D{0,25}?TO\s*(?:RS|RE)?\.?\s*(\d+(?:\.\d+)?)")
-_SPLIT_WORDS = ("SPLIT", "SPLT", "SUB-DIVISION", "SUBDIVISION", "SUB DIVISION", "CNSLDATN", "CONSOLIDATION")
+_SPLIT_WORDS = ("SPLIT", "SPLT", "SUB-DIVISION", "SUBDIVISION", "SUB DIVISION", "STK SPT", "CNSLDATN",
+                "CONSOLIDATION")
 
 
 def ca_factors(purpose: str) -> dict[str, float]:
@@ -62,7 +64,8 @@ def _factor_table(con: duckdb.DuckDBPyConnection) -> int:
     seen: dict[tuple, dict[str, set]] = {}
     for sym, exd, purpose in con.execute(
             """SELECT DISTINCT symbol, ex_date, purpose FROM corporate_action_sightings
-               WHERE ex_date IS NOT NULL AND (kind IN ('bonus', 'split') OR upper(purpose) LIKE '%BONUS%')""").fetchall():
+               WHERE ex_date IS NOT NULL AND (kind IN ('bonus', 'split') OR upper(purpose) LIKE '%BON%'
+                                               OR upper(purpose) LIKE '%STK SPT%')""").fetchall():
         for kind, f in ca_factors(purpose).items():
             seen.setdefault((sym, exd), {}).setdefault(kind, set()).add(round(f, 9))
     rows = []

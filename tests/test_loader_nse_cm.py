@@ -79,6 +79,17 @@ def test_bad_row_is_quarantined_not_the_whole_day(settings, con):
     assert con.execute("SELECT count(*) FROM quality_issues WHERE check_name='ohlc_inconsistent'").fetchone()[0] == 1
 
 
+def test_two_digit_year_is_read_but_must_still_match_the_requested_date(settings, con):
+    """NSE's cm13JUL2020bhav.csv dates its rows '13-Jul-20'."""
+    short = _rewrite(_fixture("cm_legacy_05JUL2024.zip"), lambda t: t.replace("05-JUL-2024", "05-Jul-24"))
+    _archive(settings, con, short, "nse_cm_bhavcopy_legacy", date(2024, 7, 5), "ok.zip")
+    assert [(r["status"], r["obs_date"]) for r in L.load_pending(settings, con)] == [("loaded", date(2024, 7, 5))]
+    assert con.execute("SELECT DISTINCT obs_date FROM price_bars").fetchall() == [(date(2024, 7, 5),)]
+    other = _rewrite(_fixture("cm_legacy_05JUL2024.zip"), lambda t: t.replace("05-JUL-2024", "06-Jul-24"))
+    _archive(settings, con, other, "nse_cm_bhavcopy_legacy", date(2024, 7, 8), "bad.zip")
+    assert [r["status"] for r in L.load_pending(settings, con)] == ["rejected"]
+
+
 def test_wrong_date_rejects_file(settings, con):
     _archive(settings, con, _fixture("cm_udiff_20240705.zip"), "nse_cm_bhavcopy", date(2024, 7, 8), "u5.zip")
     r = L.load_pending(settings, con)[0]
