@@ -115,6 +115,38 @@ def collect(con: duckdb.DuckDBPyConnection, dates: list[str], series: dict) -> d
             R["deriv"][u] = {"dates": [r[0].isoformat() for r in rows], "pcr_near": [_r(r[1], 3) for r in rows],
                              "pcr_all": [_r(r[2], 3) for r in rows], "basis_ann": [_r(r[3], 4) for r in rows],
                              "fut_oi": [r[4] for r in rows]}
+    if _has(con, "roughness_forecasts") and con.execute("SELECT count(*) FROM roughness_forecasts").fetchone()[0]:
+        top_hdr = con.execute("""
+            SELECT session_date, layer, made_at_utc, model_version
+            FROM roughness_forecasts
+            ORDER BY session_date DESC,
+                     CASE layer WHEN 'R2' THEN 0 WHEN 'R1' THEN 1 WHEN 'R0' THEN 2 ELSE 3 END,
+                     made_at_utc DESC
+            LIMIT 1""").fetchone()
+        if top_hdr:
+            r_sess, r_layer, r_made, r_ver = top_hdr
+            rf_rows = con.execute("""
+                WITH sym AS (
+                    SELECT instrument_id, arg_max(symbol, obs_date) AS symbol
+                    FROM cm_bar_extras GROUP BY 1
+                )
+                SELECT COALESCE(s.symbol, r.instrument_id), r.range_median, r.times_normal,
+                       r.range_p10, r.range_p90, r.p_double, r.drivers, r.calendar_state
+                FROM roughness_forecasts r
+                LEFT JOIN sym s ON s.instrument_id = r.instrument_id
+                WHERE r.session_date = ? AND r.layer = ? AND r.made_at_utc = ?
+                ORDER BY r.p_double DESC NULLS LAST, r.times_normal DESC
+                LIMIT 20""", [r_sess, r_layer, r_made]).fetchall()
+            R["roughness"] = {
+                "session_date": str(r_sess),
+                "layer": r_layer,
+                "made_at_utc": str(r_made),
+                "model_version": r_ver,
+                "rows": [
+                    [sym, _r(rmed, 4), _r(tnorm, 2), _r(rp10, 4), _r(rp90, 4), _r(pdbl, 3), drv or "", cstate or ""]
+                    for sym, rmed, tnorm, rp10, rp90, pdbl, drv, cstate in rf_rows
+                ],
+            }
     if _has(con, "pattern_runs") and con.execute("SELECT count(*) FROM pattern_runs").fetchone()[0]:
         run, as_of, split, ssplit = con.execute("""SELECT run_id, data_as_of, split_date, short_split_date FROM pattern_runs
                                                    ORDER BY run_at_utc DESC LIMIT 1""").fetchone()
@@ -284,6 +316,12 @@ CONSOLE_HTML = """
 <div id="per-chart" style="height:460px"></div>
 <div class="sub">Return = close on the last session on or before "To" ÷ close on the last session BEFORE "From" − 1, for
 series with both closes. Price indices (no dividends). Descriptive only.</div>
+</section>
+
+<section><h2>Roughness forecaster: next-session range (top 20 by p_double)</h2>
+<div id="rg-meta" class="sub"></div>
+<div class="tbl" id="rg-table"></div>
+<div class="sub">Rough means big moves, up or down. Ranges are within the session; an overnight gap comes on top. This is not a buy or sell signal.</div>
 </section>
 
 <section><h2>Opportunity research (Phase 6): signals net of costs</h2>
@@ -674,6 +712,26 @@ function alBaskets() {
 ['al-u', 'al-h', 'al-v'].forEach(i => $(i).onchange = alList); $('al-sig').onchange = alShow;
 $('al-board').onchange = alBoard; $('al-iseg').onchange = alIpo; $('al-ih').onchange = alIpo;
 
+function rgSetup() {
+  const G = R.roughness;
+  if (!G || !G.rows || !G.rows.length) {
+    $('rg-meta').textContent = 'Run `imrl roughness --action forecast` to populate this panel.';
+    $('rg-table').innerHTML = '';
+    return;
+  }
+  const cstates = [...new Set(G.rows.map(r => r[7]).filter(Boolean))];
+  let note = `Target session: <b>${esc(G.session_date)}</b> · Layer: <b>${esc(G.layer)}</b> (${esc(G.model_version)}) · Made (UTC): ${esc(G.made_at_utc)}`;
+  if (cstates.includes('partial')) note += ' · <i>Note: some meetings may be missing (partial calendar).</i>';
+  if (cstates.includes('unknown')) note += ' · <i>Note: calendar unknown — fell back to price layer R1.</i>';
+  $('rg-meta').innerHTML = note;
+  $('rg-table').innerHTML = '<table><thead><tr><th>#</th><th>Symbol</th><th>Expected range</th><th>× normal</th><th>80% band</th><th>P(≥2× normal)</th><th>Calendar</th><th>Top drivers</th></tr></thead><tbody>' +
+    G.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r[0])}</td><td>${pctf(r[1], 1).replace('+', '')}</td><td>${r[2] === null ? '–' : r[2].toFixed(2) + '×'}</td>` +
+      `<td>${r[3] === null || r[4] === null ? '–' : pctf(r[3], 1).replace('+', '') + ' .. ' + pctf(r[4], 1).replace('+', '')}</td>` +
+      `<td>${r[5] === null ? '–' : Math.round(100 * r[5]) + '%'}</td><td>${esc(r[7])}</td>` +
+      `<td style="white-space:normal;min-width:240px">${esc(r[6])}</td></tr>`).join('') +
+    '</tbody></table>';
+}
+
 let resInit = false;
-function drawAll() { if (!resInit) { patSetup(); evSetup(); gfSetup(); alSetup(); resInit = true; } drawPeriod(); drawRot(); drawCM(); if (R.patterns) patShow(); if (R.alpha) { alShow(); alIpo(); } }
+function drawAll() { if (!resInit) { rgSetup(); patSetup(); evSetup(); gfSetup(); alSetup(); resInit = true; } drawPeriod(); drawRot(); drawCM(); if (R.patterns) patShow(); if (R.alpha) { alShow(); alIpo(); } }
 """

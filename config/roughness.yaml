@@ -1,0 +1,89 @@
+# Roughness Forecaster v1 configuration (locked with docs/roughness_v1_spec.md before Step A).
+spec_version: "v1.1"
+model_version: "roughness-v1.1"
+seed: 42
+
+universe:
+  series: "EQ"
+  isin_prefix: "INE"
+  min_close: 20.0
+  min_median_turnover_inr: 50000000.0
+  diagnostic_turnover_inr: 10000000.0
+  turnover_window: 60
+  min_turnover_sessions: 50
+
+target:
+  locked_ratio_max: 1.0005
+  input_hl_floor: 1.002
+  max_abs_return: 0.6
+  z_clip: 4.0
+  vol_anom_clip: 3.0
+
+walkforward:
+  refit_every_sessions: 63
+  first_fit_sessions: 500
+  warmup_sessions: 63
+  newey_west_lags: 10
+  vb_shrinkage_k: 8.0
+
+error_pools:
+  ordinary_window: 250
+  ordinary_bins: 10
+  event_window: 500
+  event_bins: 3
+  event_min_rows: 150
+  min_scored_sessions: 125
+
+windows:
+  step_a:
+    data_start: "2015-11-02"
+    score_start: "2018-02-09"
+    score_end: "2021-11-04"
+  step_b:
+    data_start: "2015-11-02"
+    score_start: "2018-02-09"
+    score_end: "2021-12-31"
+  step_c:
+    data_start: "2015-11-02"
+    score_start: "2022-01-01"
+    score_end: "2026-11-10"
+  seen_m1_m2:
+    data_start: "2021-11-08"
+    single_fit_cutoff: "2024-06-30"
+    score_start: "2024-07-01"
+    score_end: "2026-12-11"
+
+gates:
+  G0:
+    placebo_shift_sessions: 30
+    placebo_max_abs_pct: 0.03
+  G1:
+    min_loss_cut: 0.01
+    min_t: 2.0
+  G1c:
+    min_loss_cut: 0.005
+    min_t: 3.0
+  G2:
+    min_event_loss_cut: 0.05
+    min_t: 3.0
+    other_max_worse: 0.001
+  G3:
+    min_flag_loss_cut: 0.01
+    min_t: 3.0
+    other_max_worse: 0.001
+  G4:
+    slope_min: 0.90
+    slope_max: 1.10
+    band_cov_min: 0.77
+    band_cov_max: 0.83
+    p_double_ratio_min: 0.80
+    p_double_ratio_max: 1.25
+  G4e:
+    p_double_ratio_min: 0.80
+    p_double_ratio_max: 1.25
+  G5:
+    min_lift: 2.0
+  G6:
+    max_worse: 0.01
+  G7:
+    bh_q: 0.10

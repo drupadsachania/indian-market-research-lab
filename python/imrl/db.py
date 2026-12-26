@@ -23,6 +23,7 @@ MIGRATIONS = [
     (11, "migrations/011_graph_findings.sql"),
     (12, "migrations/012_alpha.sql"),
     (13, "migrations/013_mcap_corporate_actions.sql"),
+    (14, "migrations/014_roughness.sql"),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

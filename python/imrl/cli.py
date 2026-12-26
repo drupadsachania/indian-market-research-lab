@@ -74,12 +74,13 @@ def cmd_register_raw(settings, con, log, args) -> int:
 
 
 def cmd_load(settings, con, log, args) -> int:
-    from imrl.loaders import news_rss, nse_cm, nse_constituents, nse_fo, nse_index_close, nse_pr
+    from imrl.loaders import news_rss, nse_cm, nse_constituents, nse_fo, nse_index_close, nse_pr, nse_pr_text
     rejected_total = 0
     with job_run(settings, con, "load", f"load:{utc_now().isoformat()}", logger=log) as ctx:
         details = []
         for name, loader in (("nse_index_close", nse_index_close), ("nse_cm", nse_cm), ("nse_fo", nse_fo),
-                             ("news_rss", news_rss), ("nse_constituents", nse_constituents), ("nse_pr", nse_pr)):
+                             ("news_rss", news_rss), ("nse_constituents", nse_constituents),
+                             ("nse_pr", nse_pr), ("nse_pr_text", nse_pr_text)):
             results = loader.load_pending(settings, con, ctx.run_id)
             rejected = [r for r in results if r["status"] == "rejected"]
             rejected_total += len(rejected)
@@ -287,11 +288,45 @@ def cmd_pulse(settings, con, log, args) -> int:
     return 0
 
 
+def cmd_roughness(settings, con, log, args) -> int:
+    from datetime import date
+    from pathlib import Path
+    from imrl.roughness import capture, ledger, score as rscore
+
+    action = args.action
+    if action == "lock":
+        rec = ledger.lock(settings.root)
+        print("locked:", rec)
+        return 0
+    if action == "open":
+        if not args.window or not args.layer:
+            print("--window and --layer are required for --action open")
+            return 2
+        rec = ledger.open_sealed(settings.root, args.window, args.layer)
+        print("opened:", rec)
+        return 0
+    if action == "forecast":
+        as_of = date.fromisoformat(args.date) if args.date else None
+        if args.layer:
+            res = rscore.write_live_forecasts(settings, con, args.layer, as_of_date=as_of)
+        else:
+            res = rscore.write_promoted_forecasts(settings, con, as_of_date=as_of)
+        print("roughness forecast:", res)
+        return 0
+    if action == "capture-check":
+        d = date.fromisoformat(args.date) if args.date else date.today()
+        res = capture.check_capture(con, d, Path(settings.root) / "storage" / "roughness" / "capture_log.jsonl")
+        print("capture-check:", res)
+        return 0
+    print(f"unknown roughness action {action!r}")
+    return 2
+
+
 COMMANDS = {"init": cmd_init, "status": cmd_status, "validate": cmd_validate, "export-parquet": cmd_export,
             "register-raw": cmd_register_raw, "load": cmd_load, "coverage": cmd_coverage,
             "dashboard": cmd_dashboard, "pulse": cmd_pulse, "analytics": cmd_analytics, "patterns": cmd_patterns,
             "news": cmd_news, "review-export": cmd_review_export, "review-import": cmd_review_import,
-            "models": cmd_models, "alpha": cmd_alpha}
+            "models": cmd_models, "alpha": cmd_alpha, "roughness": cmd_roughness}
 
 
 def _compact(settings) -> int:
@@ -312,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--artifact", action="store_true", help="pulse: render HTML in artifact mode (no :root block)")
     ap.add_argument("--out", help="pulse: write HTML to custom output path")
     ap.add_argument("--summary-json", action="store_true", help="pulse: print compact JSON summary to stdout")
+    ap.add_argument("--action", choices=("lock", "open", "forecast", "capture-check"), default="forecast", help="roughness: sub-action")
+    ap.add_argument("--window", help="roughness: sealed window name")
+    ap.add_argument("--layer", help="roughness: model layer (R0, R1, R2, R3)")
+    ap.add_argument("--date", help="roughness: session date YYYY-MM-DD")
     args = ap.parse_args(argv)
     settings = load_settings(args.root)
     if args.read_only:

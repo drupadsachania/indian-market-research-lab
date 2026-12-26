@@ -19,5 +19,6 @@ uv run --no-sync imrl validate
 uv run --no-sync imrl analytics
 uv run --no-sync imrl news
 uv run --no-sync imrl alpha
+uv run --no-sync imrl roughness --action forecast
 uv run --no-sync imrl dashboard
 uv run --no-sync imrl pulse
