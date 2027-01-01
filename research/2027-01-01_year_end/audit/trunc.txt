@@ -1,0 +1,10 @@
+2016-04-28 rows 237 state known | full flags next 7 today 9 | cut next 0 | DIFF {'results_next': (7, 'full raised', 7, 'cut raised', 0), 'other_next': (1, 'full raised', 1, 'cut raised', 0)} 83s
+2020-03-03 rows 307 state known | full flags next 0 today 0 | cut next 0 | DIFF {'other_next': (4, 'full raised', 4, 'cut raised', 0)} 85s
+2021-01-12 rows 447 state known | full flags next 3 today 2 | cut next 0 | DIFF {'results_next': (3, 'full raised', 3, 'cut raised', 0), 'other_next': (1, 'full raised', 1, 'cut raised', 0)} 126s
+2021-09-29 rows 626 state known | full flags next 0 today 0 | cut next 0 | DIFF none 164s
+2023-04-19 rows 520 state known | full flags next 5 today 3 | cut next 0 | DIFF {'results_next': (5, 'full raised', 5, 'cut raised', 0), 'other_next': (2, 'full raised', 2, 'cut raised', 0)} 148s
+2024-08-12 rows 938 state known | full flags next 69 today 61 | cut next 0 | DIFF {'results_next': (69, 'full raised', 69, 'cut raised', 0)} 118s
+2025-02-19 rows 837 state known | full flags next 1 today 0 | cut next 0 | DIFF {'results_next': (1, 'full raised', 1, 'cut raised', 0), 'other_next': (1, 'full raised', 1, 'cut raised', 0)} 120s
+2025-03-19 rows 825 state known | full flags next 0 today 0 | cut next 0 | DIFF {'other_next': (4, 'full raised', 4, 'cut raised', 0)} 144s
+2025-04-30 rows 853 state known | full flags next 20 today 25 | cut next 0 | DIFF {'results_next': (20, 'full raised', 20, 'cut raised', 0), 'other_next': (2, 'full raised', 2, 'cut raised', 0)} 76s
+2026-11-04 rows 987 state known | full flags next 97 today 90 | cut next 0 | DIFF {'results_next': (97, 'full raised', 97, 'cut raised', 0)} 125s

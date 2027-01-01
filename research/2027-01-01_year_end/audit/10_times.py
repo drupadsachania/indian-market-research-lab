@@ -1,0 +1,9 @@
+from _db import con
+c=con()
+def q(s):
+    r=c.execute(s); print('\n',s[:160]); print([d[0] for d in r.description]); [print(x) for x in r.fetchall()[:40]]
+q("select loader,loader_version,status,count(*),min(loaded_at_utc) a,max(loaded_at_utc) b from file_loads where loader='nse_pr_text' group by all") if 'loaded_at_utc' in [r[0] for r in c.execute('describe file_loads').fetchall()] else q('describe file_loads')
+q("select table_name from information_schema.tables where table_name ilike '%job%' or table_name ilike '%run%' or table_name ilike '%schema%'")
+q("select count(*) n, count(*) filter(where regexp_matches(purpose_text,':\\s*\\d{1,2}-[A-Za-z]{3}-\\d{4}\\s*:')) inner_date, count(*) filter(where try_strptime(regexp_extract(purpose_text,':\\s*(\\d{1,2}-[A-Za-z]{3}-\\d{4})\\s*:',1),'%d-%b-%Y')::date<>meeting_date) inner_differs, count(*) filter(where try_strptime(regexp_extract(purpose_text,':\\s*(\\d{1,2}-[A-Za-z]{3}-\\d{4})\\s*:',1),'%d-%b-%Y')::date<>meeting_date and file_date<meeting_date) differs_and_used, count(*) filter(where try_strptime(regexp_extract(purpose_text,':\\s*(\\d{1,2}-[A-Za-z]{3}-\\d{4})\\s*:',1),'%d-%b-%Y')::date>file_date and file_date>=meeting_date) new_date_lost from board_meetings")
+q("select file_date,symbol,meeting_date,left(purpose_text,190) from board_meetings where try_strptime(regexp_extract(purpose_text,':\\s*(\\d{1,2}-[A-Za-z]{3}-\\d{4})\\s*:',1),'%d-%b-%Y')::date<>meeting_date and file_date<meeting_date order by hash(symbol) limit 6")
+q("select year(file_date) y,count(*) filter(where not regexp_matches(purpose_text,'(?i)re-?\\s?schedul|postpon|cancel|revis') and regexp_matches(purpose_text,'(?i)adjourn|preponed|now be held')) missed_words, count(*) filter(where regexp_matches(purpose_text,'(?i)re-?scheduled|postponed|cancel|revised')) moves from board_meetings group by 1 order by 1")

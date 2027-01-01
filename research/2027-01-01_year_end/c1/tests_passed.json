@@ -1,0 +1,16 @@
+{
+ "passed": true,
+ "utc": "2027-01-01T12:56:51Z",
+ "c1lib_sha256": "b02aaa6a59ec4130edf8d73655c82b9a02e07e7d12be339bf86ad244787d036b",
+ "tests": {
+  "test_window_is_limited_in_sql": "pass",
+  "test_refits_use_known_outcomes_and_r1_schedule": "pass",
+  "test_future_noise_does_not_change_forecast": "pass",
+  "test_sequence_ends_at_t_and_matches_inputs": "pass",
+  "test_standardised_with_training_rows_only": "pass",
+  "test_shuffled_target_gives_no_skill": "pass",
+  "test_deterministic": "pass",
+  "test_sealed_run_cannot_repeat": "pass",
+  "test_r1_pools_match_package": "pass"
+ }
+}

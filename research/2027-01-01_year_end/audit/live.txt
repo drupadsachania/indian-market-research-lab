@@ -1,0 +1,8 @@
+due next session by notices, all stocks: [(288,)]
+{'session_date': '2026-11-05', 'as_of_date': '2026-11-04', 'layers': {'R0': 987, 'R1': 987, 'R2': 987}, 'total_rows': 2961}
+{'session_date': '2026-11-05', 'as_of_date': '2026-11-04', 'layers': {'R0': 987, 'R1': 987, 'R2': 987}, 'total_rows': 2961}
+copies per stock/layer after two runs: [('R0', 1974, 987, 2, datetime.datetime(2027, 1, 1, 12, 48, 42), datetime.date(2026, 11, 5)), ('R1', 1974, 987, 2, datetime.datetime(2027, 1, 1, 12, 48, 42), datetime.date(2026, 11, 5)), ('R2', 1974, 987, 2, datetime.datetime(2027, 1, 1, 12, 48, 42), datetime.date(2026, 11, 5))]
+R2 rows with a next-session results driver: [(0,)] with a today driver: [(180,)]
+R2/R1 median ratio for stocks due 5 Nov: [(97, 0.9806629883335812, 0.043930477624195975)]
+realised / R2 forecast range for them: [(1.306222433122962, 0.1958762886597938, 0.04933564589595806)]
+non-session as_of (25 Dec): {'session_date': '2026-12-28', 'as_of_date': '2026-12-25', 'layers': {'R0': 0, 'R1': 0, 'R2': 0}, 'total_rows': 0}

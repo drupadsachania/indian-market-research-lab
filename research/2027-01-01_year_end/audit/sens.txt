@@ -1,0 +1,22 @@
+R2 as tested, event                {'rows': 32778, 'groups': 437, 'cut': 28.9909, 't': 17.886}
+R2 as it runs live, event          {'rows': 32778, 'groups': 437, 'cut': 15.351, 't': 17.9444}
+R2 as tested, next rows            {'rows': 11464, 'groups': 379, 'cut': 31.3633, 't': 14.1553}
+R2 as it runs live, next rows      {'rows': 11464, 'groups': 379, 'cut': -1.9908, 't': -16.7848}
+live understatement of the range on next-rows: 28.2%
+refits anchored at 2022-01-01, event {'rows': 32778, 'groups': 437, 'cut': 28.9767, 't': 17.9676}
+R1 fitted on known-calendar rows, event {'rows': 32778, 'groups': 437, 'cut': 28.9567, 't': 18.093}
+same, other rows                   {'rows': 649876, 'sess': 846, 'cut': 0.1602, 't': 2.2207}
+placebo routine only               {'rows': 77256, 'groups': 843, 'effect': -0.477, 'lo': -0.7907, 'hi': -0.1624}
+placebo routine, any row, no results {'rows': 85847, 'groups': 843, 'effect': -0.4332, 'lo': -0.7352, 'hi': -0.1303}
+placebo next moved 30 earlier      {'rows': 8570, 'groups': 302, 'effect': -1.1883, 'lo': -2.0821, 'hi': -0.2863}
+placebo next moved 20 earlier      {'rows': 9188, 'groups': 305, 'effect': -1.7811, 'lo': -3.0197, 'hi': -0.5266}
+placebo next moved 40 earlier      {'rows': 9702, 'groups': 325, 'effect': 0.2428, 'lo': -0.9271, 'hi': 1.4264}
+placebo any results flag next/today moved 30 earlier {'rows': 16407, 'groups': 330, 'effect': -0.7009, 'lo': -1.4586, 'hi': 0.0626}
+placebo any results flag next/today moved 20 earlier {'rows': 17861, 'groups': 337, 'effect': -1.3204, 'lo': -2.279, 'hi': -0.3524}
+placebo any results flag next/today moved 40 earlier {'rows': 18547, 'groups': 353, 'effect': -0.0851, 'lo': -1.2461, 'hi': 1.0894}
+placebo next moved 30, 2022-2023   {'rows': 1060, 'groups': 53, 'effect': -1.3826, 'lo': -3.9741, 'hi': 1.2789}
+placebo next moved 30, 2024-2026   {'rows': 7510, 'groups': 248, 'effect': -1.1574, 'lo': -2.095, 'hi': -0.2108}
+liquid known holdout rows whose next/today flag changes with the moved-date fix 103
+moved-date fix, event              {'rows': 32788, 'groups': 437, 'cut': 28.9986, 't': 17.825}
+false next flag (package) 22 mean resid vs R1 +0.043
+missed next flag (package) 27 mean resid vs R1 +0.144

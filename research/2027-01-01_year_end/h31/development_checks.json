@@ -1,0 +1,68 @@
+{
+ "same_as_saved_run": true,
+ "1_package": {
+  "rows": 367346,
+  "max_abs_difference": 8.881784197001252e-16,
+  "rows_only_here": 692
+ },
+ "1_r2": {
+  "R1": 0.3661884767380227,
+  "L_21": 0.25166486453927284
+ },
+ "1_later_data_removed": {
+  "cut": "2020-03-20",
+  "rows": 161820,
+  "max_abs_difference": 3.552713678800501e-15
+ },
+ "2_rebuilt_FC_largest_5day_difference": 2.6645352591003757e-15,
+ "2_rebuilt_EW_largest_5day_difference": 1.609823385706477e-14,
+ "2_rebuilt_TR_largest_5day_difference": 3.885780586188048e-15,
+ "3_bars_without_return_row": {
+  "by_series": {
+   "EQ": 502,
+   "BE": 398,
+   "BZ": 204
+  },
+  "mean_published_return": 0.01643478260869565,
+  "gates_with_published_base": {
+   "gate1": {
+    "ratio_to_EW": 0.9379265230443383,
+    "upper95": 0.9500063729868515,
+    "pass": false
+   },
+   "gate2": {
+    "gap_compounded": 0.007030771117313428,
+    "gap_arithmetic": 0.0035926799188426978,
+    "pass": true
+   },
+   "gate3": {
+    "ratio_to_TR": 1.0034013700169135,
+    "p_one_sided": 0.8535732133933034,
+    "upper95": 1.0098125772270363,
+    "pass": false
+   },
+   "all_pass": false,
+   "finding": "not supported"
+  },
+  "net_cagr": {
+   "FC": 0.09753633782310422,
+   "EW": 0.0905055667057908,
+   "TR": 0.09915924795010289
+  }
+ },
+ "4_alpha_to_EW": {
+  "FC": {
+   "per_year": 0.010374602957491326,
+   "newey_west_t": 1.3706108966638548
+  },
+  "TR": {
+   "per_year": 0.012321565537203405,
+   "newey_west_t": 1.4629473588147233
+  }
+ },
+ "4_gross_vol": {
+  "FC": 0.20253514826811975,
+  "EW": 0.21591687340055893,
+  "TR": 0.20184494146635265
+ }
+}

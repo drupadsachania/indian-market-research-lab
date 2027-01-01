@@ -1,0 +1,45 @@
+{
+ "rows": 545048,
+ "sec_mlp": 11.814199447631836,
+ "sec_gru": 42.776161193847656,
+ "models": {
+  "HAR": {
+   "r2": 0.3337809965855949,
+   "expected": 0.334,
+   "cut_vs_linear_pct": -2.257984551552348,
+   "t": -6.07593612502581,
+   "daily_cut_pct": -2.259141756411287
+  },
+  "linear": {
+   "r2": 0.34836256527925413,
+   "expected": 0.348,
+   "cut_vs_linear_pct": 0.0,
+   "t": 0.0,
+   "daily_cut_pct": 0.0
+  },
+  "feed-forward": {
+   "r2": 0.352463919920201,
+   "expected": 0.352,
+   "cut_vs_linear_pct": 0.6378971633690977,
+   "t": 3.2988370157399163,
+   "daily_cut_pct": 0.6382240822120294
+  },
+  "recurrent": {
+   "r2": 0.3471915845759881,
+   "expected": 0.346,
+   "cut_vs_linear_pct": -0.19427496433130434,
+   "t": -0.551965845473094,
+   "daily_cut_pct": -0.1943745291988227
+  },
+  "average": {
+   "r2": 0.3550896061515745,
+   "expected": 0.354,
+   "cut_vs_linear_pct": 1.0283217705253411,
+   "t": 6.589082669155361,
+   "daily_cut_pct": 1.0288487798658261
+  }
+ },
+ "average_cut_pct_without_those_rows": 1.0325958026406012,
+ "rows_no_valid_return": 183,
+ "reproduced": true
+}

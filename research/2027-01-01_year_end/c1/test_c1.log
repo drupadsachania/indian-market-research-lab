@@ -1,0 +1,23 @@
+pass test_window_is_limited_in_sql 2s
+pass test_refits_use_known_outcomes_and_r1_schedule 7s
+   refit 30s peak 1.59 GB
+   refit 29s peak 1.90 GB
+   T 2025-01-07 rows 27248 max change 0.0
+   refit 35s peak 2.10 GB
+   T 2024-11-25 rows 900 max change 0.0
+   noise really moved later targets by 1.2176009367012126
+   refit 39s peak 2.14 GB
+   refit 41s peak 2.14 GB
+   fit targets touched by noise, by leak {0: np.int64(0), 1: np.int64(899), 80: np.int64(109710)} | forecast change with an 80-session leak 0.1718542369614915
+pass test_future_noise_does_not_change_forecast 201s
+pass test_sequence_ends_at_t_and_matches_inputs 0s
+pass test_standardised_with_training_rows_only 4s
+   real {'mlp': 0.3387, 'gru': 0.3037, 'c1': 0.3384}
+   shuffled mlp: mean -0.0029 se 0.0035
+   shuffled gru: mean +0.0028 se 0.0054
+   shuffled c1: mean -0.0011 se 0.0037
+pass test_shuffled_target_gives_no_skill 63s
+pass test_deterministic 2s
+pass test_sealed_run_cannot_repeat 0s
+pass test_r1_pools_match_package 8s
+ALL PASSED

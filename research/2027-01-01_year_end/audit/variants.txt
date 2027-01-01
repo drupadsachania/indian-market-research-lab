@@ -1,0 +1,7 @@
+V-a vs R1, event                   {'rows': 15146, 'groups': 468, 'cut': 22.6662, 't': 11.526}
+V-b strict vs R1, event            {'rows': 15146, 'groups': 468, 'cut': 22.4521, 't': 11.1145}
+V-b strict vs V-a, event           {'rows': 15146, 'groups': 468, 'cut': -0.2769, 't': -2.198}
+V-c vs R1, event                   {'rows': 15146, 'groups': 468, 'cut': 22.99, 't': 11.6079}
+V-c vs V-a, event                  {'rows': 15146, 'groups': 468, 'cut': 0.4187, 't': 4.4932}
+V-b as coded vs R1, event          {'rows': 15146, 'groups': 468, 'cut': 20.5832, 't': 10.4055}
+V-b as coded vs V-a, event         {'rows': 15146, 'groups': 468, 'cut': -2.6935, 't': -4.3112}

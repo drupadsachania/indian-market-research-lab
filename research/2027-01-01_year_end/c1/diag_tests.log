@@ -1,0 +1,19 @@
+leak  0 train: rows 412997 / 412997, targets changed by noise 0
+leak  0 val: rows 66155 / 66155, targets changed by noise 0
+leak  1 train: rows 413934 / 413934, targets changed by noise 0
+leak  1 val: rows 66122 / 66122, targets changed by noise 899
+leak 80 train: rows 488117 / 488396, targets changed by noise 8028
+leak 80 val: rows 59548 / 101239, targets changed by noise 59548
+mean y: train -3.4729 val -3.4120 test -3.3474; R2 of a constant at the val mean 0.0425
+lin R2 vs train mean: [ 0.009  0.007  0.011 -0.021 -0.004  0.001  0.002 -0.009  0.004 -0.005
+ -0.001 -0.001] mean -0.0006 | level removed: [ 0.01   0.006  0.004 -0.026 -0.004  0.     0.002 -0.005  0.002 -0.007
+ -0.    -0.003] mean -0.0017 se 0.0026
+mlp R2 vs train mean: [ 0.018  0.023  0.034 -0.001  0.015  0.019  0.017  0.012  0.025  0.013
+  0.03   0.022] mean 0.0189 | level removed: [ 0.004  0.009  0.013 -0.021 -0.001  0.006  0.001  0.001  0.008 -0.003
+  0.016  0.003] mean 0.0030 se 0.0027
+gru R2 vs train mean: [ 0.002  0.011  0.026 -0.015  0.001  0.036  0.005  0.009 -0.002  0.005
+ -0.009  0.031] mean 0.0083 | level removed: [ 0.001  0.007  0.012 -0.023 -0.004  0.026  0.004  0.007 -0.009 -0.001
+ -0.011  0.02 ] mean 0.0024 se 0.0039
+c1 R2 vs train mean: [ 0.01   0.014  0.024 -0.012  0.004  0.019  0.009  0.004  0.009  0.005
+  0.007  0.018] mean 0.0093 | level removed: [ 0.005  0.008  0.01  -0.023 -0.003  0.011  0.002  0.001  0.    -0.003
+  0.002  0.007] mean 0.0015 se 0.0026

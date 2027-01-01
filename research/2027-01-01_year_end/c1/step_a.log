@@ -1,0 +1,35 @@
+built _step_a_panel.npz: 501,968 rows, 1477 sessions, 979 stocks, peak 1.30 GB
+step_a: 15 refits
+  refit 2018-02-08 train 122,926 val 28,498 forecast 26,074 6s + 25s, peak 1.01 GB
+  refit 2018-05-15 train 148,112 val 29,236 forecast 21,373 3s + 17s, peak 1.01 GB
+  refit 2018-08-10 train 174,911 val 23,826 forecast 20,562 6s + 18s, peak 1.01 GB
+  refit 2018-11-16 train 196,559 val 22,738 forecast 18,545 8s + 17s, peak 1.01 GB
+  refit 2019-02-15 train 216,983 val 20,828 forecast 18,258 7s + 16s, peak 1.01 GB
+  refit 2019-05-23 train 235,917 val 20,202 forecast 17,833 3s + 19s, peak 1.01 GB
+  refit 2019-08-23 train 254,033 val 19,890 forecast 16,509 6s + 20s, peak 1.01 GB
+  refit 2019-11-29 train 272,045 val 18,363 forecast 17,993 8s + 19s, peak 1.01 GB
+  refit 2020-02-28 train 288,508 val 19,841 forecast 19,298 11s + 32s, peak 1.01 GB
+  refit 2020-06-05 train 306,229 val 21,204 forecast 21,761 10s + 17s, peak 1.01 GB
+  refit 2020-09-02 train 325,371 val 23,788 forecast 24,671 8s + 16s, peak 1.03 GB
+  refit 2020-12-03 train 346,294 val 27,339 forecast 27,776 8s + 15s, peak 1.07 GB
+  refit 2021-03-04 train 371,084 val 30,314 forecast 32,137 6s + 18s, peak 1.10 GB
+  refit 2021-06-09 train 397,879 val 35,490 forecast 37,353 5s + 15s, peak 1.12 GB
+  refit 2021-09-08 train 429,533 val 41,091 forecast 24,051 8s + 16s, peak 1.16 GB
+step_a: every refit saved, no loss computed
+step_a: sessions 2015-11-09..2021-11-04 | scored rows 343,388 on 921 sessions | 15 refits | rows with no validated return 61 | all forecasts present, no loss computed yet
+GATE G1c: {'need': 'loss_cut >= 0.5% and t >= 3.0', 'loss_cut_pct': 1.3322496025330068, 't': 5.668976478010423, 'passed': True}
+  c1_vs_r1     +1.33% (t +5.67)  daily loss 0.18212 vs 0.18458  R2 0.3764 vs 0.3685
+  mlp_vs_r1    +1.71% (t +3.30)  daily loss 0.18142 vs 0.18458  R2 0.3788 vs 0.3685
+  gru_vs_r1    -0.93% (t -2.15)  daily loss 0.18630 vs 0.18458  R2 0.3626 vs 0.3685
+  r1_vs_har    +2.83% (t +4.28)  daily loss 0.18458 vs 0.18997  R2 0.3685 vs 0.3501
+  c1_vs_har    +4.13% (t +5.87)  daily loss 0.18212 vs 0.18997  R2 0.3764 vs 0.3501
+  qlike_c1_vs_r1 +0.01140 (t +6.34)
+  qlike_mlp_vs_r1 +0.01392 (t +4.82)
+  qlike_gru_vs_r1 +0.00416 (t +1.39)
+  qlike_r1_vs_har +0.03983 (t +4.78)
+  c1 by year {'2018': '+1.18% (t +3.25) n=218', '2019': '+0.59% (t +1.98) n=244', '2020': '+2.59% (t +4.39) n=250', '2021': '+0.70% (t +3.18) n=209'} | turnover {'low': '+1.25% (t +5.82)', 'mid': '+1.32% (t +5.16)', 'high': '+1.44% (t +4.82)'} True
+  mlp by year {'2018': '+1.38% (t +2.21) n=218', '2019': '+0.04% (t +0.12) n=244', '2020': '+3.96% (t +2.52) n=250', '2021': '+1.03% (t +3.90) n=209'} | turnover {'low': '+1.78% (t +4.19)', 'mid': '+1.61% (t +3.10)', 'high': '+1.76% (t +2.52)'} True
+  gru by year {'2018': '-0.64% (t -0.90) n=218', '2019': '-0.72% (t -1.06) n=244', '2020': '-1.04% (t -0.91) n=250', '2021': '-1.30% (t -2.70) n=209'} | turnover {'low': '-1.12% (t -2.69)', 'mid': '-0.79% (t -1.84)', 'high': '-0.85% (t -1.49)'} False
+  calibration r1 {'n': 296065, 'slope': 1.0252, 'band_coverage': 0.7935, 'top10_obs_double': 0.2252, 'top10_pred_double': 0.2271, 'top10_p_double_ratio': 0.9917, 'overall_obs_double': 0.0749, 'g5_lift': 3.0077}
+  calibration c1 {'n': 296065, 'slope': 1.0503, 'band_coverage': 0.7932, 'top10_obs_double': 0.2364, 'top10_pred_double': 0.2377, 'top10_p_double_ratio': 0.9947, 'overall_obs_double': 0.0749, 'g5_lift': 3.1566}
+  rows 343,388 sessions 921 refits 15 sec/refit {'mean': 26.050094890594483, 'max': 43.254321575164795}

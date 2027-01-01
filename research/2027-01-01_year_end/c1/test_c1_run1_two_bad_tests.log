@@ -1,0 +1,35 @@
+pass test_window_is_limited_in_sql 3s
+pass test_refits_use_known_outcomes_and_r1_schedule 68s
+  refit 2024-11-25 train 412,997 val 66,155 forecast 27,248 26s + 45s
+  refit 2024-11-25 train 412,997 val 66,155 forecast 30,255 40s + 54s
+   T 2024-11-25 rows 900 max change 0.0
+   noise really moved later targets by 1.215312023226483
+  refit 2024-11-25 train 413,934 val 66,122 forecast 27,248 22s + 63s
+  refit 2024-11-25 train 413,934 val 66,122 forecast 30,255 18s + 42s
+Traceback (most recent call last):
+  File "C:\Users\Drupad\Quants Finance\indian-market-research-lab\.claude\worktrees\finbert-india-v2-training-12de3a\research\2027-01-01_year_end\c1\test_c1.py", line 99, in <module>
+    try: f(); res[n] = "pass"
+         ^^^
+  File "C:\Users\Drupad\Quants Finance\indian-market-research-lab\.claude\worktrees\finbert-india-v2-training-12de3a\research\2027-01-01_year_end\c1\test_c1.py", line 46, in test_future_noise_does_not_change_forecast
+    dl = min(np.abs(a2[u0] - a3[u1]).max(), np.abs(g2[u0] - g3[u1]).max()); print("   control with a one-session leak: max change", dl); assert dl > 1e-3
+                                                                                                                                                ^^^^^^^^^
+AssertionError
+   control with a one-session leak: max change 0.0
+FAIL test_future_noise_does_not_change_forecast 414s
+pass test_sequence_ends_at_t_and_matches_inputs 0s
+pass test_standardised_with_training_rows_only 5s
+Traceback (most recent call last):
+  File "C:\Users\Drupad\Quants Finance\indian-market-research-lab\.claude\worktrees\finbert-india-v2-training-12de3a\research\2027-01-01_year_end\c1\test_c1.py", line 99, in <module>
+    try: f(); res[n] = "pass"
+         ^^^
+  File "C:\Users\Drupad\Quants Finance\indian-market-research-lab\.claude\worktrees\finbert-india-v2-training-12de3a\research\2027-01-01_year_end\c1\test_c1.py", line 76, in test_shuffled_target_gives_no_skill
+    assert all(v > .15 for v in R2.values()) if nm == "real" else all(v < .01 for v in R2.values())
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+   real {'mlp': np.float64(0.373), 'gru': np.float64(0.3435), 'c1': np.float64(0.3739)}
+   shuffled {'mlp': np.float64(0.0286), 'gru': np.float64(0.0226), 'c1': np.float64(0.0202)}
+FAIL test_shuffled_target_gives_no_skill 15s
+pass test_deterministic 4s
+pass test_sealed_run_cannot_repeat 0s
+pass test_r1_pools_match_package 19s
+FAILURES

@@ -1,0 +1,3 @@
+M1 HAR rows 538246 R2 0.3311 (own-mean R2 0.3304)
+M1 13 inputs rows 538246 R2 0.3459 (own-mean R2 0.3453)
+M2 HAR loss above R1 by 2.57% (spec 2.5%)

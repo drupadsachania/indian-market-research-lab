@@ -1,0 +1,4 @@
+from _db import con
+c=con()
+print(c.execute("select meeting_date,count(distinct m.instrument_id),count(distinct case when r.instrument_id is not null then m.instrument_id end) liquid, count(distinct case when r.instrument_id is not null and is_results then m.instrument_id end) liquid_results from board_meetings m left join (select distinct instrument_id from roughness_forecasts) r using(instrument_id) where meeting_date between '2026-12-24' and '2027-01-08' and file_date<=('2026-12-24') group by 1 order by 1").fetchall())
+print(c.execute("select symbol,session_date,range_median,times_normal,p_double,drivers from roughness_forecasts f join (select distinct instrument_id,symbol from cm_bar_extras where obs_date='2026-12-24') using(instrument_id) where layer='R2' order by p_double desc limit 5").fetchall())
