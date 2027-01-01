@@ -41,8 +41,11 @@ def build_panel(
     max_data_date: date | None = None,
     min_turnover: float = 5e7,
     include_calendar: bool = True,
+    next_session: date | None = None,
 ) -> dict[str, Any]:
-    """Build point-in-time panel of universe-eligible stock-sessions (strictly <= max_data_date)."""
+    """Build point-in-time panel of universe-eligible stock-sessions (strictly <= max_data_date).
+
+    `next_session`: scheduled date of the session after the last loaded one (live use). Only calendar flags use it."""
     max_sql = "AND obs_date <= ?" if max_data_date is not None else ""
     params_dt = [max_data_date] if max_data_date is not None else []
 
@@ -57,6 +60,8 @@ def build_panel(
     ]
     if len(sessions) < 2:
         return {"n": 0, "sessions": sessions}
+    if next_session is not None and next_session <= sessions[-1]:
+        raise ValueError(f"next_session {next_session} is not after the last loaded session {sessions[-1]}")
 
     con.execute("CREATE OR REPLACE TEMP TABLE _r_sess (session_date DATE, next_session DATE)")
     con.executemany(
@@ -153,7 +158,7 @@ def build_panel(
         date_bounds.append(end_date)
     where_bounds = ("AND " + " AND ".join(bound_sql)) if bound_sql else ""
 
-    rows = con.execute(
+    res = con.execute(
         f"""WITH stock_base AS (
                 SELECT b.instrument_id, b.obs_date, b.symbol, b.series, b.isin, b.close, b.turnover,
                        CASE WHEN b.low > 0 AND b.high > 0 THEN ln(ln(GREATEST(b.high / b.low, 1.002))) ELSE NULL END AS l_in,
@@ -215,18 +220,28 @@ def build_panel(
             WHERE 1=1 {where_bounds}
             ORDER BY f.obs_date, f.instrument_id""",
         [min_turnover, *date_bounds],
-    ).fetchall()
+    )
+    names = [d[0] for d in res.description]
+    got = res.fetchnumpy()   # column arrays: a third of the memory of a million Python tuples
+    cols_raw = [got.pop(nm) for nm in names]
 
-    n = len(rows)
+    n = len(cols_raw[0])
     if n == 0:
         return {"n": 0, "sessions": sessions}
 
-    cols_raw = list(zip(*rows))
-    obs_dates = np.array(cols_raw[0], dtype=object)
-    next_dates = np.array(cols_raw[1], dtype=object)
-    iids = np.array(cols_raw[2], dtype=object)
-    syms = np.array(cols_raw[3], dtype=object)
-    log_med60 = np.array(cols_raw[4], dtype=np.float64)
+    def _dates(a: Any) -> np.ndarray:
+        """Object array of `date` (None where missing), one shared object per distinct day."""
+        days = np.ma.getdata(a).astype("datetime64[D]")
+        u, inv = np.unique(days, return_inverse=True)
+        out_d = u.astype(object)[inv]
+        out_d[np.ma.getmaskarray(a) | np.isnat(days)] = None
+        return out_d
+
+    obs_dates = _dates(cols_raw[0])
+    next_dates = _dates(cols_raw[1])
+    iids = np.ma.getdata(cols_raw[2]).astype(object)
+    syms = np.ma.getdata(cols_raw[3]).astype(object)
+    log_med60 = np.ma.getdata(cols_raw[4]).astype(np.float64)
 
     # Cross-sectionally standardize log_med60 per session_date (for V-c)
     log_tv_std = np.zeros(n, dtype=np.float64)
@@ -242,10 +257,10 @@ def build_panel(
         idx_start = idx_end
 
     def _farr(c_idx: int) -> np.ndarray:
-        return np.array([np.nan if v is None else float(v) for v in cols_raw[c_idx]], dtype=np.float64)
+        return np.ma.filled(np.ma.asarray(cols_raw[c_idx], dtype=np.float64), np.nan)
 
     def _barr(c_idx: int) -> np.ndarray:
-        return np.array([False if v is None else bool(v) for v in cols_raw[c_idx]], dtype=bool)
+        return np.ma.filled(np.ma.asarray(cols_raw[c_idx], dtype=bool), False)
 
     out: dict[str, Any] = {
         "n": n,
@@ -274,7 +289,7 @@ def build_panel(
         "traded_next": _barr(20),
         "tr_next": _farr(21),
         "close_up_next": _barr(22),
-        "has_close_up": np.array([v is not None for v in cols_raw[22]], dtype=bool),
+        "has_close_up": ~np.ma.getmaskarray(cols_raw[22]),
     }
 
     r1_ok = np.ones(n, dtype=bool)
@@ -297,7 +312,7 @@ def build_panel(
         if has_pr:
             cal_sess = [s for s in sessions if max_data_date is None or s <= max_data_date]
             states = cal.calendar_states(con, cal_sess)
-            flags_map = cal.build_session_flags(con, cal_sess, max_date=max_data_date)
+            flags_map = cal.build_session_flags(con, cal_sess, max_date=max_data_date, next_session=next_session)
             an_status = dict(
                 con.execute(
                     f"SELECT file_date, status FROM pr_file_status WHERE member = 'an' {max_sql.replace('obs_date', 'file_date')}",

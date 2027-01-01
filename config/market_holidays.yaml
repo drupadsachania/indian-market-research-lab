@@ -1,10 +1,19 @@
 # Exchange calendar used by freshness and validation checks.
 #
-# nse_equity (holidays): NOT YET POPULATED. The official source (NSE's yearly holiday circular) must
-# be confirmed before dates are entered. Until then freshness counts weekdays only, and says so.
-status: unpopulated
-source: null
-nse_equity: []   # list of YYYY-MM-DD dates
+# nse_equity: weekday trading holidays only, for the years in covered_years.
+# 2026: weekdays with no NSE index file in our own archive to 24 Dec, plus Christmas (stored news, 25 Dec 2026).
+# 2027: two reports that cite the NSE and BSE circulars of 22 Dec 2026 (Angel One, INDmoney) list the same ten dates.
+#       NSE's own PDF (CMTR78111) timed out on 1 Jan 2027 and was NOT read: check it when it opens.
+#       29 Oct 2027 (Diwali, a Friday) is left out of nse_equity because its evening Muhurat session publishes files; the
+#       fetcher and the news dates must treat it as a session. It is in special_sessions below.
+# NSE changes dates during the year by circular. Add 2028 before the last session of 2027, or forecasts stop.
+status: populated
+source: "2026: own archive; 2027: Angel One and INDmoney, citing NSE/BSE circulars of 2026-12-22"
+covered_years: [2026, 2027]
+nse_equity: ["2026-01-15", "2026-01-26", "2026-03-03", "2026-03-26", "2026-03-31", "2026-04-03", "2026-04-14", "2026-05-01",
+             "2026-05-28", "2026-06-26", "2026-09-14", "2026-10-02", "2026-10-20", "2026-11-10", "2026-11-24", "2026-12-25",
+             "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15", "2027-04-19", "2027-05-17",
+             "2027-06-16"]
 
 # Special live sessions on non-trading days (e.g. Diwali Muhurat on a weekend). A bar on one of these
 # dates is a real session, not a weekend error. Each entry needs evidence.
@@ -14,3 +23,4 @@ special_sessions:
   - {date: 2020-11-14, event: Muhurat, evidence: "NSE file published; Nifty 50 volume 21.0% of prior session"}
   - {date: 2023-11-12, event: Muhurat, evidence: "NSE file published; Nifty 50 volume 24.5% of prior session"}
   - {date: 2026-11-08, event: Muhurat, evidence: "NSE circular NSE/CMTR/76941 dated 2026-10-19"}
+  - {date: 2027-10-29, event: Muhurat, evidence: "Evening session of about an hour on a weekday holiday, per the same two reports; not yet traded"}

@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import math
-from datetime import date
+from datetime import date, datetime, time, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import duckdb
 import numpy as np
 from scipy.stats import norm
 
 from imrl.config import Settings, load_yaml, utc_now
+from imrl.roughness import calendar as cal
 from imrl.roughness import features as F
 from imrl.roughness import model as M
 
@@ -247,6 +249,12 @@ def benjamini_hochberg(p_values: list[float], q: float = 0.10) -> list[bool]:
 
 
 PROMOTED_LAYERS: tuple[str, ...] = ("R0", "R1", "R2")
+IST = ZoneInfo("Asia/Kolkata")
+POOL_BLOCKS = 10   # refit blocks of out-of-sample errors kept for the live pools (630 sessions; event pools need 500)
+
+
+class ForecastRefused(RuntimeError):
+    """A live forecast that would be late, stale or empty. Nothing is written."""
 
 
 def _fit_evening_layer(
@@ -254,17 +262,24 @@ def _fit_evening_layer(
     layer: str,
     *,
     t_date: date,
-    wf_start: date,
     refit_every: int = 63,
     min_scored_for_pools: int = 125,
     r2_variant: str = "V-a",
 ) -> dict[str, Any]:
-    """Run causal walk-forward for error pools + final evening OLS fit strictly <= t_date."""
+    """Causal walk-forward for error pools, then the evening forecast.
+
+    Coefficients and pools are refreshed on fixed sessions (every `refit_every` from the first stored one), as in the
+    sealed tests, and use only outcomes dated on or before the refresh."""
+    sessions = panel["sessions"]
+    i_t = sessions.index(t_date)
+    i_fit = max((i_t // refit_every) * refit_every, min(63, i_t))
+    fit_date = sessions[i_fit]
+    wf_start = sessions[max(min(63, i_fit), i_fit - POOL_BLOCKS * refit_every)]
     wf = M.run_walkforward(
         panel,
         layer,
         score_start=wf_start,
-        score_end=t_date,
+        score_end=fit_date,
         refit_every=refit_every,
         r2_variant=r2_variant,
         min_scored_for_pools=min_scored_for_pools,
@@ -275,8 +290,8 @@ def _fit_evening_layer(
 
     cols = wf["cols"]
     n_ord = np.array([0 if d is None else d.toordinal() for d in panel["next_session"]], dtype=np.int32)
-    t_ord = t_date.toordinal()
-    fit_m = panel["target_valid"] & (n_ord > 0) & (n_ord <= t_ord)
+    fit_ord = fit_date.toordinal()
+    fit_m = panel["target_valid"] & (n_ord > 0) & (n_ord <= fit_ord)
     if layer in ("R2", "R3"):
         fit_m &= panel["calendar_state"] == "known"
     if layer == "R3":
@@ -304,7 +319,7 @@ def _fit_evening_layer(
             panel["y_next"][err_m] - wf["y_hat"][err_m],
             panel["results_next"][err_m],
             panel["results_today"][err_m],
-            as_of_date=t_date,
+            as_of_date=fit_date,
         )
         p10, p90, p_dbl, _ = pools.predict(
             y_hat_cur, panel["L_21"][cur_m], panel["results_next"][cur_m], panel["results_today"][cur_m]
@@ -318,6 +333,8 @@ def _fit_evening_layer(
     drivers = [M.top_drivers(X_cur[i], beta, feat_means, cols, k=3) for i in range(len(X_cur))]
     return {
         "empty": False,
+        "beta": beta,
+        "fit_date": fit_date,
         "cur_m": cur_m,
         "y_hat_cur": y_hat_cur,
         "p10": p10,
@@ -334,37 +351,48 @@ def write_promoted_forecasts(
     layers: tuple[str, ...] = PROMOTED_LAYERS,
     as_of_date: date | None = None,
     r2_variant: str = "V-a",
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Fit on all known outcomes up to `as_of_date` and write promoted evening forecasts to `roughness_forecasts`."""
+    """Append the evening forecasts for the session after `as_of_date` (default: the latest loaded session).
+
+    Raises `ForecastRefused`, writing nothing, when the target session has already opened (09:15 IST) or is a short
+    special one, when earlier sessions are missing from the database, when `as_of_date` is not a loaded session, or when no stock is eligible (for example, the bhavcopy is missing)."""
     cfg = load_yaml(settings.config_dir / "roughness.yaml")
+    hol = load_yaml(settings.config_dir / "market_holidays.yaml")
+    started = now or utc_now()
+    loaded = cal.weekday_sessions(con)
+    if not loaded:
+        raise ForecastRefused("no sessions loaded")
+    t_date = as_of_date or loaded[-1]
+    if t_date not in loaded:
+        raise ForecastRefused(f"{t_date} is not a loaded session")
+    later = [d for d in loaded if d > t_date]
+    target_session = later[0] if later else cal.next_trading_session(
+        t_date, hol)
+    opens = datetime.combine(target_session, time(9, 15), tzinfo=IST).astimezone(timezone.utc).replace(tzinfo=None)
+    late = (f"session {target_session} opened at 09:15 IST, before this forecast from data to {t_date}; load the latest "
+            "session first (or, after an unscheduled closure, add the date to config/market_holidays.yaml)")
+    if started >= opens:
+        raise ForecastRefused(late)
+    if target_session in cal._special(hol):
+        raise ForecastRefused(f"{target_session} is a short special session; the model forecasts full days only")
+    gaps = cal.missing_sessions([d for d in loaded if d <= t_date], hol)
+    if gaps:
+        raise ForecastRefused("sessions missing from the database: " + ", ".join(map(str, gaps)) + "; fetch and load them first")
     model_ver = cfg["model_version"]
     refit_every = int(cfg["walkforward"]["refit_every_sessions"])
     min_pools = int(cfg["error_pools"]["min_scored_sessions"])
     panel = F.build_panel(
         con,
-        max_data_date=as_of_date,
+        max_data_date=t_date,
         min_turnover=float(cfg["universe"]["min_median_turnover_inr"]),
         include_calendar=True,
+        next_session=target_session,
     )
     if panel["n"] == 0:
-        return {"total_rows": 0, "layers": {}}
+        raise ForecastRefused(f"no eligible stocks up to {t_date}")
 
     sessions = panel["sessions"]
-    t_date = as_of_date or sessions[-1]
-    next_row = con.execute(
-        "SELECT min(obs_date) FROM price_bars WHERE instrument_id = 'NSE_IDX:NIFTY_50' AND isodow(obs_date) <= 5 AND obs_date > ?",
-        [t_date],
-    ).fetchone()
-    if next_row and next_row[0] is not None:
-        target_session = next_row[0]
-    else:
-        from datetime import timedelta
-        nxt = t_date + timedelta(days=1)
-        while nxt.isoweekday() > 5:
-            nxt += timedelta(days=1)
-        target_session = nxt
-
-    wf_start = sessions[max(min(63, len(sessions) - 1), len(sessions) - 650)]
     min_p = min(min_pools, max(10, (len(sessions) - 63) // 2))
 
     # Ensure R1 is computed if R2 is requested (for §2.4 calendar_state=='unknown' fallback)
@@ -378,13 +406,14 @@ def write_promoted_forecasts(
             panel,
             lyr,
             t_date=t_date,
-            wf_start=wf_start,
             refit_every=refit_every,
             min_scored_for_pools=min_p,
             r2_variant=r2_variant,
         )
 
-    now = utc_now()
+    made_at = now or utc_now()          # stamped after the fits: a slow run must not look on time
+    if made_at >= opens:
+        raise ForecastRefused(late)
     rows_out: list[list[Any]] = []
     layer_counts: dict[str, int] = {}
     for lyr in layers:
@@ -420,7 +449,7 @@ def write_promoted_forecasts(
                 drv = res["drivers"][i]
 
             rows_out.append([
-                now,
+                made_at,
                 target_session,
                 str(iids[i]),
                 lyr,
@@ -436,11 +465,9 @@ def write_promoted_forecasts(
             cnt += 1
         layer_counts[lyr] = cnt
 
-    if rows_out:
-        con.executemany(
-            "INSERT OR REPLACE INTO roughness_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            rows_out,
-        )
+    if not rows_out:
+        raise ForecastRefused(f"no eligible stocks on {t_date}: is its bhavcopy loaded?")
+    con.executemany("INSERT INTO roughness_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows_out)
     return {
         "session_date": str(target_session),
         "as_of_date": str(t_date),
@@ -456,9 +483,10 @@ def write_live_forecasts(
     *,
     as_of_date: date | None = None,
     r2_variant: str = "V-a",
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Fit on all known outcomes up to `as_of_date` and write evening forecasts to `roughness_forecasts`."""
-    res = write_promoted_forecasts(settings, con, layers=(layer,), as_of_date=as_of_date, r2_variant=r2_variant)
+    """One layer of `write_promoted_forecasts`."""
+    res = write_promoted_forecasts(settings, con, layers=(layer,), as_of_date=as_of_date, r2_variant=r2_variant, now=now)
     return {
         "rows_written": res["layers"].get(layer, 0),
         "session_date": res.get("session_date"),

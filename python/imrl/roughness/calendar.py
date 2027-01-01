@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import duckdb
@@ -16,6 +16,47 @@ R3_GROUPS: dict[str, frozenset[str]] = {
     "people_legal": frozenset({"management_change", "litigation", "material_issue", "credit_rating"}),
     "query": frozenset({"exchange_clarification"}),
 }
+
+
+class CalendarNotCovered(ValueError):
+    """config/market_holidays.yaml has no holiday list for a year that is needed."""
+
+
+def _special(cal_cfg: dict[str, Any]) -> set[date]:
+    return {date.fromisoformat(str(s["date"])) for s in (cal_cfg.get("special_sessions") or [])}
+
+
+def missing_sessions(loaded: list[date], cal_cfg: dict[str, Any], lookback: int = 64) -> list[date]:
+    """Scheduled sessions absent between the last `lookback` loaded ones (covered years only).
+
+    Ranges, volume and meeting notices would silently skip such days, and the calendar would still say "known"."""
+    covered = {int(y) for y in (cal_cfg.get("covered_years") or [])}
+    out: list[date] = []
+    recent = loaded[-lookback:]
+    for prev, cur in zip(recent, recent[1:]):
+        d = prev
+        while d.year in covered and cur.year in covered:
+            d = next_trading_session(d, cal_cfg)
+            if d >= cur:
+                break
+            out.append(d)
+    return out
+
+
+def next_trading_session(t: date, cal_cfg: dict[str, Any]) -> date:
+    """First weekday after `t` on which NSE trades, from config/market_holidays.yaml.
+
+    Raises when a year is not covered: a guessed session date gives wrong "due next session" flags."""
+    covered = {int(y) for y in (cal_cfg.get("covered_years") or [])}
+    holidays = {date.fromisoformat(str(d)) for d in (cal_cfg.get("nse_equity") or [])}
+    special = _special(cal_cfg)
+    d = t + timedelta(days=1)
+    while True:
+        if d.year not in covered:
+            raise CalendarNotCovered(f"config/market_holidays.yaml does not cover {d.year}: add NSE's holiday list first")
+        if d.isoweekday() <= 5 and (d not in holidays or d in special):
+            return d
+        d += timedelta(days=1)
 
 
 def weekday_sessions(con: duckdb.DuckDBPyConnection) -> list[date]:
@@ -86,8 +127,12 @@ def build_session_flags(
     sessions: list[date],
     *,
     max_date: date | None = None,
+    next_session: date | None = None,
 ) -> dict[tuple[date, str], dict[str, Any]]:
     """Build point-in-time R2 calendar + R3 filing flags for every session in `sessions`.
+
+    `next_session` is the scheduled session after the last one. Live forecasts must pass it: without it no
+    meeting can count as "next session" on the last row.
 
     Strictly incremental in `file_date` so future files (`> t`) never affect session `t` (L3/L4).
     """
@@ -129,7 +174,7 @@ def build_session_flags(
 
     for idx, t in enumerate(sessions):
         prev_t = sessions[idx - 1] if idx > 0 else None
-        next_t = sessions[idx + 1] if idx + 1 < len(sessions) else None
+        next_t = sessions[idx + 1] if idx + 1 < len(sessions) else next_session
 
         # Apply notices arriving on file_date == t
         for key, mdate, is_res, ptxt in bm_by_file.get(t, []):

@@ -20,5 +20,11 @@ uv run --no-sync imrl analytics
 uv run --no-sync imrl news
 uv run --no-sync imrl alpha
 uv run --no-sync imrl roughness --action forecast
+$roughnessExit = $LASTEXITCODE
 uv run --no-sync imrl dashboard
 uv run --no-sync imrl pulse
+
+if ($roughnessExit -ne 0) {
+    Write-Warning "No new roughness forecast was written (see its message above). The dashboard still shows the previous one."
+    exit $roughnessExit
+}

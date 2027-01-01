@@ -347,16 +347,18 @@ error_pools:
 """,
         encoding="utf-8",
     )
+    (tmp_path / "config" / "market_holidays.yaml").write_text("covered_years: [2024]\nnse_equity: []\n", encoding="utf-8")
     settings = load_settings(tmp_path)
+    now = datetime(sessions[-1].year, sessions[-1].month, sessions[-1].day, 14, 30)   # 20:00 IST that evening
 
     # Known calendar -> writes R0, R1, R2
-    res_known = S.write_promoted_forecasts(settings, con)
+    res_known = S.write_promoted_forecasts(settings, con, now=now)
     assert set(res_known["layers"].keys()) == {"R0", "R1", "R2"}
     assert res_known["layers"]["R2"] == 1
 
     # Partial calendar (2 empty bm files in last 17 sessions) -> R2 tagged "some meetings may be missing"
     con.execute("UPDATE pr_file_status SET status = 'empty' WHERE member = 'bm' AND file_date IN (?, ?)", [sessions[-2], sessions[-3]])
-    res_part = S.write_promoted_forecasts(settings, con)
+    res_part = S.write_promoted_forecasts(settings, con, now=now + timedelta(minutes=1))
     assert res_part["layers"]["R2"] == 1
     row_p = con.execute("SELECT calendar_state, drivers FROM roughness_forecasts WHERE layer = 'R2' ORDER BY made_at_utc DESC LIMIT 1").fetchone()
     assert row_p[0] == "partial" and "some meetings may be missing" in row_p[1]
@@ -366,7 +368,7 @@ error_pools:
         "UPDATE pr_file_status SET status = 'empty' WHERE member = 'bm' AND file_date IN (?, ?, ?)",
         [sessions[-4], sessions[-5], sessions[-6]],
     )
-    S.write_promoted_forecasts(settings, con)
+    S.write_promoted_forecasts(settings, con, now=now + timedelta(minutes=2))
     r1_v, r2_v, r2_drv, r2_cs = con.execute(
         """SELECT (SELECT range_median FROM roughness_forecasts WHERE layer='R1' ORDER BY made_at_utc DESC LIMIT 1),
                   range_median, drivers, calendar_state

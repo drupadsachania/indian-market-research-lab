@@ -106,7 +106,7 @@ def test_business_days_and_freshness(settings, con):
     assert rep["NSE_IDX:NIFTY_50"]["status"] == "fresh" and rep["NSE_IDX:NIFTY_50"]["lag"] == 1
     assert rep["NSE_IDX:NIFTY_IT"]["status"] == "stale" and rep["NSE_IDX:NIFTY_IT"]["lag"] == 6
     assert rep["NSE_IDX:NIFTY_BANK"]["status"] == "unavailable" and rep["NSE_IDX:NIFTY_BANK"]["last_obs"] is None
-    assert rep["NSE_IDX:NIFTY_50"]["calendar"] == "weekdays_only"  # holiday file not yet populated
+    assert rep["NSE_IDX:NIFTY_50"]["calendar"] == "holidays"
 
 
 def test_real_nse_file_end_to_end(settings, con):

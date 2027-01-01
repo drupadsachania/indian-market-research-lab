@@ -26,7 +26,7 @@ def _morning_0850_ok(capture_log_path: Path, session_date: date) -> bool:
         except json.JSONDecodeError:
             continue
         ts_ist = str(rec.get("ts_ist") or "")
-        if rec.get("slot") == "0850" and rec.get("exit_code") == 0 and ts_ist.startswith(target):
+        if rec.get("slot") == "0850" and rec.get("exit_code") == 0 and ts_ist.startswith(target) and ts_ist[11:16] < "09:00":
             return True
     return False
 

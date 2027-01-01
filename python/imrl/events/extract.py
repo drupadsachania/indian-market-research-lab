@@ -31,7 +31,7 @@ CLOSE = time(15, 30)
 
 
 def _holidays(settings) -> set[date]:
-    """config/market_holidays.yaml `nse_equity` (still unpopulated: then weekdays only)."""
+    """config/market_holidays.yaml `nse_equity` (weekday holidays of the covered years)."""
     cfg = load_yaml(settings.config_dir / "market_holidays.yaml") or {}
     return {d if isinstance(d, date) else date.fromisoformat(str(d)) for d in (cfg.get("nse_equity") or [])}
 

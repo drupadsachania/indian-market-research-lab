@@ -1,5 +1,16 @@
 # Development log
 
+## 2027-01-01 - Year-end study and live roughness fixes
+
+* Study: `research/2027-01-01_year_end/REPORT.md`. Audit confirmed the 26 Dec roughness results; C1 (neural nets) passed its sealed
+  test; H30 (ML stock ranking) and H31 (range-based sizing) failed in development, so their holdouts stay closed.
+* Live forecasts: the next scheduled session is now passed to `build_panel`, so "results due next session" can be raised. Forecasts
+  are refused when late, when sessions are missing, for short special sessions, or when the holiday list does not cover the year.
+  Refits are on fixed dates. `build_panel` reads column arrays (peak memory 3.0 to 1.8 GB, identical values).
+* `config/market_holidays.yaml` is populated for 2026 and 2027 (2027 from two reports of the circulars; NSE's PDF not read).
+* `daily_cycle.ps1` ends with an error code when no roughness forecast was written.
+* Open: 28-31 Dec not fetched; six special sessions missing from stock data since Nov 2023; the daily cycle is not scheduled.
+
 ## 2026-12-26: 2015-2021 stock backfill (data task D1)
 
 * **Data:** `nse_cm_bhavcopy_legacy` and `nse_pr_archive` fetched for 2015-11-02 to 2021-11-05, plus the

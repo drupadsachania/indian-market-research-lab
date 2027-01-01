@@ -119,6 +119,7 @@ def collect(con: duckdb.DuckDBPyConnection, dates: list[str], series: dict) -> d
         top_hdr = con.execute("""
             SELECT session_date, layer, made_at_utc, model_version
             FROM roughness_forecasts
+            WHERE made_at_utc < session_date + INTERVAL '3 hours 45 minutes'   -- before 09:15 IST
             ORDER BY session_date DESC,
                      CASE layer WHEN 'R2' THEN 0 WHEN 'R1' THEN 1 WHEN 'R0' THEN 2 ELSE 3 END,
                      made_at_utc DESC

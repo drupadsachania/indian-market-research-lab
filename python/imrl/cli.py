@@ -291,7 +291,7 @@ def cmd_pulse(settings, con, log, args) -> int:
 def cmd_roughness(settings, con, log, args) -> int:
     from datetime import date
     from pathlib import Path
-    from imrl.roughness import capture, ledger, score as rscore
+    from imrl.roughness import calendar as rcal, capture, ledger, score as rscore
 
     action = args.action
     if action == "lock":
@@ -307,10 +307,14 @@ def cmd_roughness(settings, con, log, args) -> int:
         return 0
     if action == "forecast":
         as_of = date.fromisoformat(args.date) if args.date else None
-        if args.layer:
-            res = rscore.write_live_forecasts(settings, con, args.layer, as_of_date=as_of)
-        else:
-            res = rscore.write_promoted_forecasts(settings, con, as_of_date=as_of)
+        try:
+            if args.layer:
+                res = rscore.write_live_forecasts(settings, con, args.layer, as_of_date=as_of)
+            else:
+                res = rscore.write_promoted_forecasts(settings, con, as_of_date=as_of)
+        except (rscore.ForecastRefused, rcal.CalendarNotCovered) as exc:
+            print("roughness forecast: NOT WRITTEN -", exc)
+            return 3
         print("roughness forecast:", res)
         return 0
     if action == "capture-check":
